@@ -71,10 +71,11 @@ def test_parse_entry_shapes():
     assert [s.them for s in e.steps] == [False, True, False]
     assert e.flags == frozenset({"GF"}) and e.weight == 1.0
 
-    e = parse_entry("1NT-2C = 4+H OR 4+S stayman ask @!")
+    e = parse_entry("1NT-2C = stayman ask: 4+H OR 4+S @!")
     assert len(e.branches) == 2
     assert [t.kind for t in e.branches[0]] == ["len"]
-    assert [t.kind for t in e.branches[1]] == ["len", "text", "text"]
+    assert [t.kind for t in e.branches[1]] == ["len"]
+    assert e.text == "stayman ask" and e.rules == "4+H OR 4+S @!"
     assert e.artificial and not e.flags
 
     # clause atoms with tight "=" / ">=" must not split the description
@@ -95,17 +96,17 @@ def test_parse_entry_shapes():
     assert e.desc == "" and e.pat == "1H-2NT-3S"
 
     # DBL/RDBL spellings, colon clause separator, exact/range lengths
-    e = parse_entry("...-DBL: balancing = TO takeout")
+    e = parse_entry("...-DBL: balancing = takeout: TO")
     assert e.steps[-1].kind == "dbl"
     assert e.atoms[0][0].kind == "cond" and e.atoms[0][0].a == "balancing"
-    e = parse_entry("2X = 6-7X p4-12 weak two @! @0.1")
+    e = parse_entry("2X = weak two: 6-7X p4-12 @! @0.1")
     tok_len, tok_pts = e.branches[0][0], e.branches[0][1]
     assert (tok_len.lo, tok_len.hi) == (6, 7)
     assert tok_pts.kind == "pts" and tok_pts.op == "range"
     assert e.weight == 0.1 and e.artificial
 
     # new step shapes: any level, negation, mid-pattern wildcard
-    e = parse_entry("1X-...-?Y-!2Z = shapes")
+    e = parse_entry("1X-...-?Y-!2Z = shapes:")
     kinds = [(s.kind, s.level, s.denom, s.negated) for s in e.steps]
     assert kinds == [("bid", 1, "X", False), ("any", 0, "", False),
                      ("bid", 0, "Y", False), ("bid", 2, "Z", True)]
@@ -118,9 +119,13 @@ def test_parse_entry_shapes():
     with pytest.raises(ValueError):
         parse_entry("1X; nonsense_atom = text")
     with pytest.raises(ValueError):
-        parse_entry("...-X = TO and PENALTY")  # both meanings
+        parse_entry("...-X = TO PENALTY")       # both meanings
     with pytest.raises(ValueError):
         parse_entry("... = only wildcard")
+    with pytest.raises(ValueError, match="invalid rule token"):
+        parse_entry("1X = 5+X strong")        # free text without a colon
+    with pytest.raises(ValueError, match="invalid rule token"):
+        parse_entry("2C-2D-2N = rebid: p23+ balanced @0.5")
 
 
 def test_call_id_of():
@@ -159,19 +164,19 @@ def test_match_reverse_and_bindings():
 
 def test_match_distinctness_and_literals():
     # different variables bind pairwise-different suits
-    e = parse_entry("1X-1Y = two suits")
+    e = parse_entry("1X-1Y = two suits:")
     assert match_first([e], 0, ids(["1C", P]), B("1D"))[0] is e
     assert match_first([e], 0, ids(["1C", P]), B("1C"))[0] is None
     # a repeated letter binds the same suit
-    e = parse_entry("1X-2X = raise")
+    e = parse_entry("1X-2X = raise:")
     assert match_first([e], 0, ids(["1S", P]), B("2S"))[0] is e
     assert match_first([e], 0, ids(["1S", P]), B("2D"))[0] is None
     # a variable MAY bind a literal suit of the pattern -- XYZ over a 1C
     # opening needs exactly that; an explicit != clause excludes instead
-    e = parse_entry("1X-1Y-1Z-2C = xyz relay")
+    e = parse_entry("1X-1Y-1Z-2C = xyz relay:")
     assert match_first([e], 0,
                        ids(["1C", P, "1D", P, "1H", P]), B("2C"))[0] is e
-    e = parse_entry("1H-2X; X!=H = artificial")
+    e = parse_entry("1H-2X; X!=H = artificial:")
     assert match_first([e], 0, ids(["1H", P]), B("2D"))[0] is e
     assert match_first([e], 0, ids(["1H", P]), B("2H"))[0] is None
     # fully literal sequences
@@ -182,36 +187,36 @@ def test_match_distinctness_and_literals():
 
 def test_wildcard_level_negation_and_mid_any():
     # ?Y = a suit at any level
-    e = parse_entry("...-?Y = any level")
+    e = parse_entry("...-?Y = any level:")
     assert match_first([e], 0, ids(["1C", P]), B("3D"))[0] is e
     assert match_first([e], 0, ids(["1C", P]), B("3N"))[0] is None
     # !2D = any of our bids except 2D
-    e = parse_entry("1X-1Y-1Z-2C-!2D = relay break")
+    e = parse_entry("1X-1Y-1Z-2C-!2D = relay break:")
     pre = ["1C", P, "1D", P, "1H", P, "2C", P]
     assert match_first([e], 0, ids(pre), B("2H"))[0] is e
     assert match_first([e], 0, ids(pre), B("2D"))[0] is None
     assert match_first([e], 0, ids(pre), B("P"))[0] is None
     # a mid-pattern "..." absorbs any run of calls; without it an
     # intervening bid breaks the pattern
-    e = parse_entry("1X-...-2X = raise later")
+    e = parse_entry("1X-...-2X = raise later:")
     assert match_first([e], 0, ids(["1C", "1D"]), B("2C"))[0] is e
-    e = parse_entry("1X-2X = raise directly")
+    e = parse_entry("1X-2X = raise directly:")
     assert match_first([e], 0, ids(["1C", "1D"]), B("2C"))[0] is None
 
 
 def test_candidate_atoms():
     # jump: 1C-P-2D is a single "jump" (1D was available)
-    e = parse_entry("...-2Z; jump=1 = jump shift")
+    e = parse_entry("...-2Z; jump=1 = jump shift:")
     assert match_first([e], 0, ids(["1C", P]), B("2D"))[0] is e
     assert match_first([e], 0, ids(["1C", P, "1D", P]), B("2D"))[0] is None
-    e = parse_entry("...-2Z; jump=0 = cheapest")
+    e = parse_entry("...-2Z; jump=0 = cheapest:")
     assert match_first([e], 0, ids(["1C", P, "1D", P]), B("2D"))[0] is e
     # below=4H
-    e = parse_entry("...-?Y; below=4H = below four hearts")
+    e = parse_entry("...-?Y; below=4H = below four hearts:")
     assert match_first([e], 0, ids(["1S", P]), B("4D"))[0] is e
     assert match_first([e], 0, ids(["1S", P]), B("4S"))[0] is None
     # level>=3
-    e = parse_entry("...-?Z; level>=3 = high")
+    e = parse_entry("...-?Z; level>=3 = high:")
     assert match_first([e], 0, ids(["1H"]), B("3C"))[0] is e
     assert match_first([e], 0, ids(["1H"]), B("2C"))[0] is None
 
@@ -219,18 +224,18 @@ def test_candidate_atoms():
 def test_match_own_pass_not_skipped():
     # 1C(N) P P(S!) 1D(W) 1S(N): partner passed between our bids, so the
     # implicit opponent-pass skip must NOT turn this into 1X-1Y
-    e = parse_entry("1X-1Y = two responses")
+    e = parse_entry("1X-1Y = two responses:")
     assert match_first([e], 0, ids(["1C", P, P, "1D"]), B("1S"))[0] is None
     # but opponent passes between our calls are skipped
     assert match_first([e], 0, ids(["1C", P]), B("1S"))[0] is e
 
 
 def test_match_wildcard_and_parens():
-    tail = parse_entry("...-2N = anywhere")
+    tail = parse_entry("...-2N = anywhere:")
     assert match_first([tail], 0,
                        ids(["1C", P, "1D", P, "1H", P]), B("2N"))[0] is tail
     # an anchored 2N only matches the opening
-    open2n = parse_entry("2N = opening")
+    open2n = parse_entry("2N = opening:")
     assert match_first([open2n], 0,
                        ids(["1C", P, "1D", P, "1H", P]), B("2N"))[0] is None
     assert match_first([open2n], 0, ids([P, P]), B("2N"))[0] is open2n
@@ -242,8 +247,8 @@ def test_match_wildcard_and_parens():
 
 
 def test_match_first_wins_in_file_order():
-    a = parse_entry("...-X = first")
-    b = parse_entry("...-X = second")
+    a = parse_entry("...-X = first:")
+    b = parse_entry("...-X = second:")
     assert match_first([a, b], 0, ids(["1H"]), B("X"))[0] is a
     assert match_first([b, a], 0, ids(["1H"]), B("X"))[0] is b
 
@@ -285,17 +290,17 @@ def test_double_conditions():
 def test_state_conditions():
     st = replay_state(DBLS, 0, ids(["1H", P, P]))
     assert st.passes_since_bid == 2 and st.activity[1] == 0
-    e = parse_entry("...-1S; balancing = balance seat")
+    e = parse_entry("...-1S; balancing = balance seat:")
     assert match_first([e], 0, ids(["1H", P, P]), B("1S"))[0] is e
-    e = parse_entry("...-1S; uncontested = quiet")
+    e = parse_entry("...-1S; uncontested = quiet:")
     assert match_first([e], 0, ids(["1H", P, P]), B("1S"))[0] is None
     assert match_first([e], 0, ids([P, P]), B("1S"))[0] is e
     # passed hand: E passed first, then overcalls 1S when it comes around
-    e = parse_entry("...-1S; passed = we passed")
+    e = parse_entry("...-1S; passed = we passed:")
     assert match_first([e], 0, ids([P, P, "1C", P, P]), B("1S"))[0] is e
     assert match_first([e], 0, ids(["1C", P]), B("1S"))[0] is None
     # our side has bid at 1C+: S doubles/bids after N opened
-    e = parse_entry("...-2D; our_bid>=1C = we opened")
+    e = parse_entry("...-2D; our_bid>=1C = we opened:")
     assert match_first([e], 0, ids(["1C", "1H"]), B("2D"))[0] is e
     assert match_first([e], 0, ids(["1H"]), B("2D"))[0] is None
 
@@ -319,11 +324,11 @@ def test_reverse_hand_enforcement():
 
 
 def test_or_branches_stayman():
-    enf, _ = make_enforcer(["1N-2C = 4+H OR 4+S stayman ask @1.0"])
+    enf, _ = make_enforcer(["1N-2C = stayman ask: 4+H OR 4+S @1.0"])
     r = feed_all(["1N", P])
     # 4 hearts, no spade: branch 1 satisfied
     assert enf.check(r, 2, HandInfo("982.AK42.543.982"), B("2C")) == []
-    # 4 spades, no heart: branch 2 satisfied (free text is not checkable)
+    # 4 spades, no heart: branch 2 satisfied
     assert enf.check(r, 2, HandInfo("AK42.982.543.982"), B("2C")) == []
     # neither major: no branch fits
     vs = enf.check(r, 2, HandInfo("982.543.AK42.KJ4"), B("2C"))
@@ -331,7 +336,7 @@ def test_or_branches_stayman():
 
 
 def test_wildcard_branch_is_lenient():
-    enf, _ = make_enforcer(["2H = weak OR p15-17 @1.0"])
+    enf, _ = make_enforcer(["2H = weak two: OR p15-17 @1.0"])
     r = feed_all([])
     # branch 1 has no checkable token -> any hand passes
     assert enf.check(r, 0, HandInfo("AKQ.AKQ.AKQ.AKQJ"), B("2H")) == []
@@ -375,7 +380,7 @@ def test_f_pass_discipline():
 
 
 def test_file_gf_is_terminal_and_not_duplicated():
-    enf, _ = make_enforcer(["1N-2C = GF artificial checkback @1.0"])
+    enf, _ = make_enforcer(["1N-2C = artificial checkback: GF @1.0"])
     # the per-call check NEVER emits gf_pass -- not even on a pass below game
     # with the file-defined GF live (that used to punish forcing passes)
     r = feed_all(["1N", P, "2C", P])
@@ -446,34 +451,34 @@ def test_doubler_hand_not_checked_under_to():
 def test_render_desc():
     e, b = match_first([REV], 0, ids(["1C", P, "1H", P]), B("2D"))
     assert render_desc(e, b) == "5+ ♣ 4+ ♦ 16+ pts forcing"
-    e = parse_entry("1NT-2C = 4+H OR 4+S stayman ask @! @1.0")
+    e = parse_entry("1NT-2C = stayman ask: 4+H OR 4+S @! @1.0")
     _, b = match_first([e], 0, ids(["1N", P]), B("2C"))
-    assert render_desc(e, b) == "4+ ♥ or 4+ ♠ stayman ask"
-    e = parse_entry("...-X = TO takeout")
+    assert render_desc(e, b) == "stayman ask 4+ ♥ or 4+ ♠"
+    e = parse_entry("...-X = takeout: TO")
     assert render_desc(e, {}) == "takeout takeout"
-    e = parse_entry("2X = 6-7X p4-12 weak two")
+    e = parse_entry("2X = weak two: 6-7X p4-12")
     _, b = match_first([e], 0, [], B("2S"))
-    assert render_desc(e, b) == "6-7 ♠ 4-12 pts weak two"
+    assert render_desc(e, b) == "weak two 6-7 ♠ 4-12 pts"
 
 
 def test_alert_for_call_priority_and_suppression():
     spec = spec_of(
-        "1N = 15-17 balanced",
+        "1N = p15-17 balanced",
         "1N = p10-12 balanced @1.0",
     )
     r = feed_all([])
     # first match wins in file order
-    assert spec.alert_for_call(r, B("1N")) == "15-17 balanced"
+    assert spec.alert_for_call(r, B("1N")) == "15-17 pts balanced"
     spec2 = spec_of("1N = @0")               # matched but empty: no alert
     assert spec2.alert_for_call(r, B("1N")) is None
-    spec3 = spec_of("2X = 6-7X weak two")
+    spec3 = spec_of("2X = weak two: 6-7X")
     assert spec3.alert_for_call(r, B("1N")) is None   # nothing matches
 
 
 def test_spec_params_and_settings():
     spec = spec_of("kr_tolerance = 0.75",
                    "to_pass_min_len = 5", "f_pass_weight = 1.0",
-                   "", "1X = opening")
+                   "", "1X = opening:")
     cfg = spec.config()
     assert cfg.kr_tolerance == 0.75
     assert not hasattr(cfg, "to_pass_min_len")       # filtered from the cfg
@@ -498,11 +503,11 @@ def test_enforcement_direct():
 def test_entry_index_matches_full_match():
     """The last-call index must not change first-match semantics."""
     enf, spec = make_enforcer([
-        "1N-2C = 4+H OR 4+S stayman ask @!",
+        "1N-2C = stayman ask: 4+H OR 4+S @!",
         "1X-1Y-2Z; X<Z = reverse: 5+X 4+Z p>16 F @2.0",
         "...-X = TO",
-        "1X-...-2Y; first, jump=1 = jump shift",
-        "1X-...-?Y-!2Z = shapes",
+        "1X-...-2Y; first, jump=1 = jump shift:",
+        "1X-...-?Y-!2Z = shapes:",
     ])
     for calls in ([], ["1C"], ["1N", P], ["1C", P, "1H", P]):
         ids_ = ids(calls)
@@ -562,43 +567,43 @@ def test_special_tokens():
 
 def test_context_refs():
     # T = our side's last suit
-    e = parse_entry("...-4N; we_bid = RKCB for {T}")
+    e = parse_entry("...-4N; we_bid = RKCB for {T}:")
     ent, b = match_first([e], 0, ids(["1S", P, "2S", P]), B("4N"))
     assert ent is e and b["T"] == 3
     assert render_desc(e, b) == "RKCB for ♠"
     # L = the opponents' last suit
-    e = parse_entry("...-?Y; Y=L = cuebid of {L}")
+    e = parse_entry("...-?Y; Y=L = cuebid of {L}:")
     ent, b = match_first([e], 0, ids(["1H"]), B("2H"))
     assert ent is e and b["L"] == 2 and b["Y"] == 2
     assert render_desc(e, b) == "cuebid of ♥"
     # P = partner's last suit
-    e = parse_entry("...-?Y; partnerbid, Y!=P = short {Y} fit {P}")
+    e = parse_entry("...-?Y; partnerbid, Y!=P = short {Y} fit {P}:")
     ent, b = match_first([e], 0, ids(["1S", P]), B("4D"))
     assert ent is e and b["P"] == 3
     assert render_desc(e, b) == "short ♦ fit ♠"
     # O = the other major of the candidate's major
-    e = parse_entry("1N-2C-2D-3X; X>=H = 4+X and 5+O")
+    e = parse_entry("1N-2C-2D-3X; X>=H = 4+X 5+O")
     ent, b = match_first([e], 0, ids(["1N", P, "2C", P, "2D", P]), B("3H"))
     assert ent is e and b["O"] == 3
-    assert render_desc(e, b) == "4+ ♥ and 5+ ♠"
+    assert render_desc(e, b) == "4+ ♥ 5+ ♠"
 
 
 def test_new_conditions():
-    e = parse_entry("...-1N; opener = rebid")
+    e = parse_entry("...-1N; opener = rebid:")
     assert match_first([e], 0, ids(["1C", P, "1D", P]), B("1N"))[0] is e
     assert match_first([e], 0, ids(["1C", P]), B("1N"))[0] is None
-    e = parse_entry("...-2S; fourth = fourth suit")
+    e = parse_entry("...-2S; fourth = fourth suit:")
     assert match_first([e], 0,
                        ids(["1C", P, "1H", P, "2D", P]), B("2S"))[0] is e
     assert match_first([e], 0, ids(["1C", P, "1H", P]), B("2S"))[0] is None
-    e = parse_entry("...-2C; noxyz = not xyz")
+    e = parse_entry("...-2C; noxyz = not xyz:")
     assert match_first([e], 0,
                        ids(["1C", P, "1D", P, "1H", P]), B("2C"))[0] is None
     assert match_first([e], 0, ids(["1C", "1S", "1H", P]), B("2C"))[0] is e
-    e = parse_entry("...-2S; newsuit = new suit for hero")
+    e = parse_entry("...-2S; newsuit = new suit for hero:")
     assert match_first([e], 0, ids(["1C", P]), B("2S"))[0] is e
     assert match_first([e], 0, ids(["1S", P, "1D", P]), B("2S"))[0] is None
-    e = parse_entry("1X-...-2Y; first, bids_by_them=0 = 2/1")
+    e = parse_entry("1X-...-2Y; first, bids_by_them=0 = 2/1:")
     assert match_first([e], 0, ids(["1C", P]), B("2D"))[0] is e
     assert match_first([e], 0, ids(["1C", X]), B("2D"))[0] is e   # X is no bid
     assert match_first([e], 0, ids(["1C", "1H"]), B("2D"))[0] is None
@@ -615,13 +620,13 @@ def test_pass_step_skips_opponent_pass():
     skip `1X-P` (passing an opening) and `...-2C-2D-P` (the XYZ diamond
     signoff) could never match a real auction.
     """
-    e = parse_entry("1X-P = pass of the opening @2.0")
+    e = parse_entry("1X-P = pass of the opening: @2.0")
     # 1S(N) - P(E, opponent) - P(S, the described pass): must match
     assert match_first([e], 0, ids(["1S", P]), B("P"))[0] is e
     # an intervening opponent BID (not a pass) breaks it
     assert match_first([e], 0, ids(["1S", "1N"]), B("P"))[0] is None
     # the XYZ signoff: ...-2C-2D-P with the opponent's pass skipped
-    s = parse_entry("1X-1Y-1Z-2C-2D-P = diamond signoff @2.5")
+    s = parse_entry("1X-1Y-1Z-2C-2D-P = diamond signoff: @2.5")
     pre = ["1C", P, "1D", P, "1H", P, "2C", P, "2D", P]
     assert match_first([s], 0, ids(pre), B("P"))[0] is s
 
@@ -652,5 +657,151 @@ def test_suspicious_token_lint():
     assert suspicious_token("p>11") is None            # valid points token
     assert suspicious_token("slam") is None            # ordinary free text
     # parse_system_file collects the warnings on the spec
-    spec = spec_of("1X = RKCB response kc=3/0 @!")
+    spec = spec_of("1X = RKCB response kc=3/0: @!")
     assert spec.warnings and "kc=" in spec.warnings[0]
+
+
+def test_slash_alternative_steps():
+    """/" separates alternative calls for ONE pattern step: "(P/X/1D)" is
+    their pass, double or 1D; "1S/2C" is either of our calls."""
+    e = parse_entry("1X-(P/X/1D)-1Y = response: 4+Y @1.0")
+    alt = e.steps[1]
+    assert alt.kind == "alt" and alt.them
+    assert [(a.kind, a.level, a.denom) for a in alt.alts] == \
+        [("pass", 0, ""), ("dbl", 0, ""), ("bid", 1, "D")]
+    assert match_first([e], 0, ids(["1C", P]), B("1H"))[0] is e
+    assert match_first([e], 0, ids(["1C", X]), B("1H"))[0] is e
+    assert match_first([e], 0, ids(["1C", "1D"]), B("1H"))[0] is e
+    assert match_first([e], 0, ids(["1C", "1S"]), B("1H"))[0] is None
+    assert match_first([e], 0, ids(["1C", XX]), B("1H"))[0] is None
+
+    # our-side alternatives: partner overcalled 1S or 2C, we bid 2D
+    e2 = parse_entry("(1X)-1S/2C-2D = cuebid raise: 4+D @1.0")
+    assert not e2.steps[1].them
+    # dealer E: (1H by W), 1S/2C by N, opponent pass, 2D by S
+    assert match_first([e2], 1, ids(["1H", "1S", P]), B("2D"))[0] is e2
+    assert match_first([e2], 1, ids(["1H", "2C", P]), B("2D"))[0] is e2
+    assert match_first([e2], 1, ids(["1H", "2H", P]), B("2D"))[0] is None
+
+    # suit variables bind through the alternative that matched
+    e3 = parse_entry("(1X/1Y)-2X = their-suit raise: 3+X @1.0")
+    _, b = match_first([e3], 1, ids(["1C"]), B("2C"))
+    assert b is not None and b["X"] == 0                 # X bound to clubs
+    assert match_first([e3], 1, ids(["1C"]), B("2D"))[0] is None
+    # a FAILED alternative must not leak its binding into the next one
+    _, b = match_first([e3], 1, ids(["1D"]), B("2D"))
+    assert b is not None and b["X"] == 1                 # rebound to diamonds
+
+    # last-step index keeps working when the CANDIDATE step is an alt group
+    enf, spec = make_enforcer(
+        ["1X-1Y-2N/3N; opener = invitational: p10-12 @1.0"])
+    got, _ = enf.match(0, ids(["1C", P, "1H", P]), B("2N"))
+    assert got is spec.entries[0]
+    got, _ = enf.match(0, ids(["1C", P, "1H", P]), B("3N"))
+    assert got is spec.entries[0]
+    got, _ = enf.match(0, ids(["1C", P, "1H", P]), B("2D"))
+    assert got is None
+
+    # enforcement uses the rules whichever alternative matched
+    enf, _ = make_enforcer(["1X-(P/X)-1Y = response: 4+Y p>6 @1.0"])
+    r = feed_all(["1C", P])
+    assert enf.check(r, 2, HandInfo("982.AK42.543.982"), B("1H")) == []
+    assert codes(enf.check(r, 2, HandInfo("982.543.AK42.KJ4"), B("1H"))) == \
+        ["pat:1X-(P/X)-1Y"]
+    r = feed_all(["1C", X])
+    assert codes(enf.check(r, 2, HandInfo("982.543.AK42.KJ4"), B("1H"))) == \
+        ["pat:1X-(P/X)-1Y"]
+
+    # malformed alternatives
+    with pytest.raises(ValueError, match="bad pattern step"):
+        parse_entry("1X-(P/...)-1Y = x:")
+    with pytest.raises(ValueError, match="bad pattern step"):
+        parse_entry("1X-(P/(1D))-1Y = x:")
+    with pytest.raises(ValueError, match="bad pattern step"):
+        parse_entry("1X-/1Y = x:")
+
+
+def test_desc_text_rules_split():
+    """Description = "HUMAN TEXT: RULES": text before the first ":" is free
+    alert text, everything after it must parse as rule tokens."""
+    e = parse_entry("1X-1Y-2Z; X<Z = reverse: 5+X 4+Z p>16 F @2.0")
+    assert e.text == "reverse"
+    assert e.rules == "5+X 4+Z p>16 F @2.0"
+    assert e.desc == "reverse: 5+X 4+Z p>16 F @2.0"      # kept for rendering
+    # no colon: the whole description is rules
+    e = parse_entry("1N = p15-17 balanced")
+    assert e.text == "" and e.rules == "p15-17 balanced"
+    # text-only descriptions end with the colon; attrs stay line-level
+    e = parse_entry("...-6X = small slam to play: @0")
+    assert e.text == "small slam to play" and e.weight == 0.0
+    assert e.branches == ((),) and not e.checkable
+    # a leading OR keeps an empty (wildcard) first branch
+    e = parse_entry("2H = weak two: OR p15-17 @1.0")
+    assert e.branches[0] == () and len(e.branches) == 2
+
+    # free text where rules belong is a hard error, not inert text
+    with pytest.raises(ValueError, match="invalid rule token 'weak'"):
+        parse_entry("2X = 5-7X weak two strong @0.5")
+    with pytest.raises(ValueError, match="invalid rule token 'p23\\+'"):
+        parse_entry("2C-2D-2N = strong 2C rebid: p23+ balanced @0.5")
+    with pytest.raises(ValueError, match="invalid rule token 'and'"):
+        parse_entry("1N-2C-2D-3H = smolen: 4+H and 5+S GF @!")
+
+    # a checkable token in the human text is warned about (never enforced)
+    spec = spec_of("1X = shows 5+X: p>16 F")
+    assert any("not enforced" in w for w in spec.warnings)
+    # ...but F/GF words inside labels are not (common naming: "GF jump shift")
+    spec = spec_of("1X-1Y-2Z; Z>Y = GF jump shift: p>17.5 GF @1.0")
+    assert not spec.warnings
+
+
+def test_bidcmp_operators():
+    """their_bid/our_bid accept >=, <=, >, <, = against the side's HIGHEST bid
+    so far (0 when it has not bid); below= stays candidate-relative."""
+    # dealer N; N passes, E (them) bids, S (us) is the candidate 2N
+    le = parse_entry("...-2N; their_bid<=2H = low: p>10")
+    ge = parse_entry("...-2N; their_bid>=2S = high: p>10")
+    # their 1S/2H are at-or-below 2H; 2S/3C are at-or-above 2S
+    assert match_first([le], 0, ids([P, "1S"]), B("2N"))[0] is le
+    assert match_first([le], 0, ids([P, "2H"]), B("2N"))[0] is le   # boundary
+    assert match_first([le], 0, ids([P, "2S"]), B("2N"))[0] is None
+    assert match_first([ge], 0, ids([P, "2S"]), B("2N"))[0] is ge   # boundary
+    assert match_first([ge], 0, ids([P, "3C"]), B("2N"))[0] is ge
+    assert match_first([ge], 0, ids([P, "1S"]), B("2N"))[0] is None
+
+    # strict > and <
+    gt = parse_entry("...-2N; their_bid>2H = over: p>10")
+    lt = parse_entry("...-2N; their_bid<2H = under: p>10")
+    assert match_first([gt], 0, ids([P, "2S"]), B("2N"))[0] is gt
+    assert match_first([gt], 0, ids([P, "2H"]), B("2N"))[0] is None
+    assert match_first([lt], 0, ids([P, "1S"]), B("2N"))[0] is lt
+    assert match_first([lt], 0, ids([P, "2H"]), B("2N"))[0] is None
+
+    # exact "=" on their highest bid
+    eq = parse_entry("...-2N; their_bid=1S = exact: p>10")
+    assert match_first([eq], 0, ids([P, "1S"]), B("2N"))[0] is eq
+    assert match_first([eq], 0, ids([P, "2S"]), B("2N"))[0] is None
+
+    # silent opponents: their high is 0 -> <=X true, >=X false, =X false
+    quiet_le = parse_entry("...-1N; their_bid<=2H = quiet: p>10")
+    quiet_ge = parse_entry("...-1N; their_bid>=1C = loud: p>10")
+    assert match_first([quiet_le], 0, ids(["1C", P]), B("1N"))[0] is quiet_le
+    assert match_first([quiet_ge], 0, ids(["1C", P]), B("1N"))[0] is None
+
+    # our_bid reads OUR side's high (dealer N opens 1C = us; S is candidate)
+    ours = parse_entry("...-1N; our_bid>=1C = we opened: p>10")
+    assert match_first([ours], 0, ids(["1C", P]), B("1N"))[0] is ours
+
+    # "!their_bid>=2S" is exactly "their_bid<=2H" (2S is the id after 2H)
+    neg = parse_entry("...-2N; !their_bid>=2S = low2: p>10")
+    for tc in ("1S", "2H", "2S", "3C", "4S"):
+        assert (match_first([neg], 0, ids([P, tc]), B("2N"))[0] is neg) == \
+               (match_first([le], 0, ids([P, tc]), B("2N"))[0] is le), tc
+
+    # below= is still candidate-relative and "=" only
+    assert parse_entry("...-?Y; below=4H = cheap: p>10").atoms[0][0].kind \
+        == "below"
+    with pytest.raises(ValueError, match="bad clause atom"):
+        parse_entry("...-?Y; below<=4H = cheap: p>10")
+    with pytest.raises(ValueError, match="bad clause atom"):
+        parse_entry("...-2N; their_bid~2H = bogus: p>10")

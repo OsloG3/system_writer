@@ -29,7 +29,12 @@ type Node struct {
 	Description string `json:"description"`
 	// Notes is long-form commentary for the writer and viewer only;
 	// practice deliberately ignores it (it trains on descriptions).
-	Notes    string  `json:"notes,omitempty"`
+	Notes string `json:"notes,omitempty"`
+	// Type marks special roots: "text" is a text-only section (prose, no
+	// child nodes); empty means a regular tree node.
+	Type string `json:"type,omitempty"`
+	// Text is the body of a text-only root; regular nodes leave it empty.
+	Text     string  `json:"text,omitempty"`
 	Children []*Node `json:"children"`
 }
 

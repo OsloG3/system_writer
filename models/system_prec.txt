@@ -1,0 +1,315 @@
+# ============================================================================
+# The bidding bot's system -- a 2/1 Game Force system, in one text file.
+#
+# This file is the single source of truth for the system the bots are trained
+# to follow and for the bid alerts the website shows:
+#
+#   * bidding-dt interprets it at the START OF TRAINING (rl/train_ppo.py
+#     --system / rl.system_file / BIDDING_SYSTEM_FILE, default search:
+#     models/system.txt then ../models/system.txt): the config lines tune the
+#     checker thresholds and every pattern entry becomes a per-call check
+#     (conventions/patterns.SystemEnforcer, wired through rl/rollout.py).
+#     The file is a PURE CONSTRAINT on the policy: matching entries only ever
+#     PENALIZE infringements (hand description, F/GF/TO/PENALTY discipline);
+#     there is no positive convention shaping and no rule-based bidder that
+#     generates auctions from the file anymore.
+#   * the website (system_writer) reads the same file and GENERATES THE BID
+#     ALERTS from it (patterns.go + auction.go, ports of the Python engine).
+#
+# Every entry carries the hand requirements its call promises, so a violation
+# is a call whose hand does not match what the system says the call shows.
+# Strength is in Kaplan-Rubens points (kr.py); every range carries
+# +-kr_tolerance slack.
+#
+# FORMAT
+#
+# Config lines (bare identifier = value; ranges "lo-hi", booleans yes/no):
+#     kr_tolerance = 1.0        slack applied to every p-token range
+#     to_pass_min_len = 3       trumps in their suit to pass a TO double
+#     ...                       (any ConventionConfig field or SPEC_PARAMS key)
+#
+# Pattern entries -- one line each, checked in FILE ORDER, first match wins
+# (put specific entries before general ones):
+#     PATTERN[; CLAUSES] = DESCRIPTION [@weight] [@!]
+#
+# PATTERN    calls joined by "-", matched from the dealer. Steps: literal calls
+#            (1H, 2NT, P, X/DBL, XX/RDBL), generic suits 1X/?Z (X Y Z W bind
+#            pairwise-distinct suits, a repeated letter the same suit), negated
+#            !2D, opponent calls in parentheses (1Y), "/"-separated ALTERNATIVE
+#            calls for one step (1X-(P/X/1D)-1Y: they passed, doubled or bid
+#            1D; (1X)-1S/2C-2D: partner overcalled 1S or 2C), and "..."
+#            absorbing any run of calls. Leading passes are skipped; opponent
+#            passes between our steps are skipped implicitly (own passes must
+#            be written out). The LAST step is the call being described.
+#
+# CLAUSES    after ";" (or ":"), OR-combined groups of AND atoms: suit
+#            comparisons X<Z / T=P over pattern vars, literals and context suits
+#            T (our last suit) P (partner's) L (theirs) O (other major); candidate
+#            shape jump=0 / level>=3 / below=4H; state gf, uncontested, contested,
+#            balancing, passed, first, opener, partnerbid, newsuit, we_bid,
+#            notopening, noxyz, nostrong2c, fourth, we_xx, they_xx,
+#            dbls_by_us>=N, bids_by_them=0; their_bid/our_bid compare that
+#            side's HIGHEST bid (0 = has not bid) with any of >= <= > < =,
+#            e.g. their_bid>=4S, their_bid<=2H, our_bid>=1C. Any atom may
+#            be negated with "!".
+#
+# DESCRIPTION  "HUMAN TEXT: RULES" -- the alert text AND the training spec.
+#            Anything before the first ":" is free alert text and is NEVER
+#            enforced; everything AFTER it must parse as rule tokens (an
+#            invalid word there is an error, not inert text). Without a ":"
+#            the whole description is rules; a text-only description ends
+#            with the ":" ("small slam to play: @0"). " OR " splits multiway
+#            alternatives (the hand must satisfy ALL checkable tokens of ANY
+#            branch; a branch with no checkable token is a wildcard). Enforced
+#            tokens: lengths 5+X / 4-6H / 6X / 8+any / 0-1Y; points p>16 /
+#            p15-17 / p<10 / p>=12; balanced; openp (opening values incl. rule of
+#            20, lighter in 3rd/4th seat); no4M / noMajor / noLong5M; stop /
+#            !stop (stopper in their suit); 2top; RKCB kc=0/3 / kc=1/4 / kc=2- /
+#            kc=2+. A token may be negated with "!" (!stop = no stopper,
+#            !balanced = unbalanced). Entry keywords: F (one-round force:
+#            bid-(pass)-pass charges the PARTNER's pass), GF (game force:
+#            judged on the COMPLETED auction -- the GF side's LAST pass is
+#            charged when it declares an undoubled partscore or defends an
+#            undoubled contract), and for doubles TO / PENALTY (these
+#            describe the PARTNER's discipline, not the doubler's hand).
+#            {X}/{T}/{P}/{L}/{O} in the human text render as suit symbols.
+#
+# @weight    penalty weight (default 1.0; @0 = alert-only). A matched entry with
+#            weight>0 REPLACES the built-in rule checks for that call.
+# @!         artificial (the website shows the alert marker).
+#
+# Calls no entry matches fall back to the built-in rule checks during training
+# and show no alert on the site. Ship this file next to the checkpoint it
+# describes; the Go server re-reads it whenever it changes on disk.
+# ============================================================================
+
+# ---- configuration ---------------------------------------------------------
+
+kr_tolerance = 1.0
+open_min_kr = 10.5
+open_min_kr_late = 9.5
+open_rule20 = yes
+rkcb_min_kr = 1
+rkcb_min_fit = 1
+f_pass_weight = 2.0
+to_pass_weight = 1.0
+penalty_pull_weight = 1.0
+to_pass_min_len = 3
+penalty_pull_max_len = 1
+
+# ---- openings ---------------------------------------------------------------
+
+1N = p12-15 balanced OR p12-15 1D @! @1.0
+2N = p19-20 balanced
+2C = 6+C p11-15 OR 5C 4H p11-15 @! OR 5C 4S p11-15 @1.0
+1X; X>=H = 5+X p10-15 @! @1.0
+1D = 4+D p10-15 @! @1.0
+1C = p>16.0 @! @1.0
+2X; X!=C = weak two: 5-7X p4-11.0 @0.5
+3X = preempt: 6-8X p<10.0 @0.5
+4X = preempt: 7-9X p<14.0 @0.5
+
+# ---- 1C responses -----------------------------------------------------
+
+1C-1D = p0-7 @! @1.0
+1C-1H = 5+H p>7 GF @! @1.0
+1C-1S = 5+S p>7 GF @! @1.0
+1C-1N = balanced p>7 GF @! @1.0
+1C-2C = 5+C p>7 GF @! @1.0
+1C-2D = 5+D p>7 GF @! @1.0
+1C-?X-?Y; jump=0 = 5+Y p>7 GF @! @1.0
+1C-?X-?N; jump=0 = balanced p>7 stop GF @! @1.0
+
+# ---- 1C-1D-1NT responses: stayman, transfers, smolen ------------------------------
+
+1C-1D-1X = 5+X @1.0
+1C-1D-1N = p16-18 @1.0
+1C-1D-2N = p21-23 @1.0
+1C-1D-3X = 5+X p>21 GF @! @1.0
+
+1C-1D-1N-2C = 4+H OR 4+S F @! @1.0
+1C-1D-1N-2D = transfer to hearts: 5+H F @! @1.0
+1C-1D-1N-2H = transfer to spades: 5+S F @! @1.0
+1C-1D-1N-2N = invitational: p7-8 0-4H 0-4S @1.0
+
+# --- 1C-1D Styaman
+1C-1D-1N-2C-2D = stayman response: noMajor @! @1.0
+1C-1D-1N-2C-2H = stayman response: 4+H @! @1.0
+1C-1D-1N-2C-2S = stayman response: 4+S @! @1.0
+
+1C-1D-1N-2C-2D-2H = garbage stayman: 4+H 4+S @! @1.0
+1C-1D-1N-2C-2X-3Y; Y<H = 5+Y GF @1.0
+1C-1D-1N-2C-2D-3H = smolen: 4+H 5+S GF @! @2.0
+1C-1D-1N-2C-2D-3S = smolen: 4+S 5+H GF @! @2.0
+
+# ---- 1C-1D-2NT responses -----------------------------------------------------------
+1C-1D-2N-3C = 4+H OR 4+S GF @! @1.0
+1C-1D-2N-3D = transfer to hearts: 5+H F @! @1.0
+1C-1D-2N-3H = transfer to spades: 5+S F @! @1.0
+1C-1D-2N-3C-3D-3S = smolen: 4+S 5+H GF @! @2.0
+1C-1D-2N-3C-3D-3H = smolen: 4+H 5+S GF @! @2.0
+1C-1D-2N-4C = 6+D F @! @1.0
+1C-1D-2N-4D = 6+H F @! @1.0
+1C-1D-2N-4H = 6+S F @! @1.0
+1C-1D-2N-4S = 6+C F @! @1.0
+
+# ---- 2C responses -----------------------------------------------------
+
+2C-2D = p>=11 @! @1.0
+2C-2X; X>=H = 5+X p8-12 F @1.0
+2C-2D-2Y; Y>=H = 4+Y @! @1.0
+2C-2D-2N = 0-3H 0-3S p<14 @! @1.0
+2C-2D-3C = 0-3H 0-3S p>13 @! @1.0
+
+# ---- responses to weak twos and preempts -------------------------------------
+
+2X-2N; X>=D, first = F @! @0.5
+2X-2N-3X; opener = minimum weak two: p<8.5 @! @2.0
+2X-2N-3Y; Y!=X = p>7.5 0-1Y @! @2.0
+2X-2N-3N = p>7.5 2+C 2+D 2+H 2+S @! @2.0
+2X-2N-?Y; jump=1 = freak hand: p>11 @! @2.0
+
+# ---- 1NT responses: stayman, transfers, smolen ------------------------------
+
+1N-2C = 4+H OR 4+S F @! @1.0
+1N-2D = transfer to hearts: 5+H F @! @1.0
+1N-2H = transfer to spades: 5+S F @! @1.0
+1N-2N = invitational: p10-12 balanced @0.5
+
+# --- Styaman
+1N-2C-2D = stayman response: noMajor @! @1.0
+1N-2C-2H = stayman response: 4+H @! @1.0
+1N-2C-2S = stayman response: 4+S @! @1.0
+
+1N-2C-2D-2H = 4+H 4+S p<11 @! @1.0
+1N-2C-2X-3Y; Y<H = 5+Y GF @1.0
+1N-2C-2D-3H = smolen: 4+H 5+S GF @! @2.0
+1N-2C-2D-3S = smolen: 4+S 5+H GF @! @2.0
+
+# ---- 2NT responses -----------------------------------------------------------
+2N-3C = 4+H OR 4+S F @! @1.0
+2N-3D = transfer to hearts: 5+H F @! @1.0
+2N-3H = transfer to spades: 5+S F @! @1.0
+2N-3C-3D-3S = smolen: 4+S 5+H GF @! @2.0
+2N-3C-3D-3H = smolen: 4+H 5+S GF @! @2.0
+2N-4C = 6+D F @! @1.0
+2N-4D = 6+H F @! @1.0
+2N-4H = 6+S F @! @1.0
+2N-4S = 6+C F @! @1.0
+
+
+# ---- Checkback (uncontested 1x-1y-1z / 1x-1y-1NT) ---------------------------------
+
+1D-1X = 4+X F @1.0
+1D-1H-1S-2C; jump=0 = 4SF: GF p>10 @! @2.0
+1D-1H-2C-2S; = 4SF: p>12 GF @! @2.0
+1D-1S-2C-2H; = 4SF: p>12 GF @! @1.0
+
+# ---- responses to a 1-major opening -----------------------------------------
+
+1X-2C; X!=C, first, !passed, bids_by_them=0 = 2/1: 3+C p>11.5 GF
+1X-2D; X>=H, first, !passed, bids_by_them=0 = 2/1: 4+D p>11.5 GF
+1S-2H; first, !passed, bids_by_them=0 = 2/1: 5+H p>11.5 GF
+1X-2X; first, X>=H = raise: 3+X p5-10 @0.5
+
+# ---- Jacoby 2NT -------------------------------------------------------------
+
+1X-2NT; X>=H = Jacoby 2NT: 3+X p>10 GF @! @2.0
+1X-2NT-4X; X>=H = a minimum hand: p<13.5 @! @2.0
+
+# ---- opener's rebids ---------------------------------------------------------
+
+
+# ---- RKCB (3014) --------------------
+
+...-4N; we_bid = RKCB ask for {T} (keycard steps 1/4, 0/3, 2, 2+Q): F @! @2.0
+...-4N-(P)-5C; we_bid = RKCB response for {T}: kc=0/3 @! @2.0
+...-4N-(P)-5D; we_bid = RKCB response for {T}: kc=1/4 @! @2.0
+...-4N-(P)-5H; we_bid = RKCB response for {T}: kc=2- @! @2.0
+...-4N-(P)-5S; we_bid = RKCB response for {T}: kc=2+ @! @2.0
+...-6X = small slam to play: @0
+...-6N = small slam to play: @0
+...-7X = grand slam to play: @0
+...-7N = grand slam to play: @0
+
+
+# ---- competitive: overcalls --------------------------------------------------
+
+(1X)-1Y = 5+Y p8-17 OR 4Y p13-17 @1.0
+(1X)-2Y; jump=0, !passed = 5+Y p11-17 @1.0
+(1X)-P-(P)-1Y = 5+Y p7-15 @1.0
+(1X)-P-(P)-2Y; jump=0 = 5+Y p9-15 @1.0
+(1X)-P-(P)-?Y; jump>=1, !passed = 6+Y p11-14 @1.0
+(1X)-(P)-P-1N; !we_bid, balancing, notopening, !passed = balancing 1NT: p11.5-15.5 @1.0
+(1X)-(P)-P-2N; !we_bid, balancing, notopening, jump=1 = 2NT overcall: p19-21 stop @1.0
+(1X)-1Y-(P)-?Z; jump=0 = 5+Z p8-15 @1.0
+(1X)-2Y-(P)-?Z; Y<X, jump=0 = 5+Z p8-15 @1.0
+(1X)-?Y-(P)-?Z; jump=1, !passed = 5+Z p>15 GF @1.0
+
+
+# ---- competitive: two-suited overcalls --------------------------------------
+
+(1X)-2NT; X>=H = unusual 2NT: 5+C 5+D F @! @1.0
+(1D)-2NT = unusual 2NT: 5+C 5+H F @! @1.0
+(1C)-2NT = unusual 2NT: 5+D 5+H F @! @1.0
+(1X)-2X; X<H = Michaels cuebid: 5+H 5+S F @! @1.0
+(1H)-2H = Michaels cuebid: 5+S 5+C OR 5+S 5+D F @! @1.0
+(1N)-2N; first = unusual 2NT over their 1NT: 5+C 5+D F @! @2.0
+
+# ---- competitive: raises and new suits by responder -------------------------
+
+1X-(?Y)-2Z; jump=0, first, Z!=X = negative free bid: 5+Z p7-11.5 @! @2.0
+1X-(?Y)-3Z; jump=0, first, !passed, Z!=X = 5+Z p>11 GF @! @2.0
+1X-(?Y)-?Z; jump=1, first, !passed, Z!=X = 5+Z p>11 GF @! @2.0
+1X-(?Y)-2N; first = invitational: p10-12 balanced stop @0.5
+1X-(1H)-1S = 5+S p>6 F @2.0
+1X-(1H)-X = 4S p>6 @2.0
+1X-(1Y)-1N; first = p7.5-11 stop @2.5
+
+# ---- cuebid of their suit (limit raise or better) ---------------------------
+
+...-?Y; jump=0, !opener, Y=L, partnerbid, P!=L, newsuit, P>=H = cuebid of {Y}: F @! @2.0
+...-?Y; jump=0, !opener, Y=L, partnerbid, P!=L, newsuit, P<H = cuebid of {Y}: F @! @2.0
+
+# ---- support doubles --------------------------------------------------------
+
+1D-(P/X)-1Y-(?Z)-X; Y>=H, their_bid<=2H = support double: 3+Y @! @2.0
+1D-(P/X)-(?Z)-P; Y>=H, their_bid<=2H = no support pass: 0-2Y @! @2.0
+
+
+# ---- doubles: penalty once a redouble by us, two prior doubles by us, a game
+# ---- force, or their 4S+ bid says the auction belongs to us. Doubles of their
+# ---- 1NT, and doubles after our NT opening, are penalty. Otherwise takeout.
+# ---- TO/PENALTY describe the PARTNER's discipline, not the doubler's hand.
+
+# ---- Lebensohl after our takeout double of their weak two --------------------
+
+(2X)-X-2NT; X>=H = Lebensohl relay: p0-7 OR p>11.5 F @! @2.0
+(2X)-X-2NT-3C; X>=H = completes the Lebensohl relay: p<18 @! @0
+(2X)-X-2NT-!3C; X>=H = Lebensohl break: p>17 @2.0
+(2X)-X-3Y; X>=H, Y!=X = Lebensohl positive: p8-12.5 4+Y @2.0
+(2H)-X-3H = Lebensohl cuebid: 4+S p>11 !stop GF @! @2.0
+(2S)-X-3S = Lebensohl cuebid: 4+H p>11 !stop GF @! @2.0
+(2H)-X-2NT-3C-3H = Lebensohl cuebid: 4+S p>11 stop GF @! @2.0
+(2S)-X-2NT-3C-3S = Lebensohl cuebid: 4+H p>11 stop GF @! @2.0
+(2X)-X-3NT; X>=H = Lebensohl fast denies: p>11 !stop GF @! @2.0
+(2X)-X-2NT-3C-3NT; X>=H = Lebensohl slow shows: p>11 stop GF @! @2.0
+
+# ---- Lebensohl after 1N-(2M) --------------------
+
+1N-(2X)-2NT; X>=H = Lebensohl relay: p0-10 OR p>11 stop F @! @2.0
+1N-(2X)-2NT-3C; X>=H = completes the Lebensohl relay: p<18 @! @2.0
+1N-(2X)-2NT-!3C; X>=H = Lebensohl break: p>18 @2.0
+1N-(2X)-3Y; X>=H, Y!=X = Lebensohl positive: p>10 5+Y GF @2.0
+1N-(2H)-3H = Lebensohl cuebid: 4S p>11 !stop GF @! @2.0
+1N-(2S)-3S = Lebensohl cuebid: 4H p>11 !stop GF @! @2.0
+1N-(2H)-2NT-3C-3H = Lebensohl cuebid: 4S p>11 stop GF @! @2.0
+1N-(2S)-2NT-3C-3S = Lebensohl cuebid: 4H p>11 stop GF @! @2.0
+1N-(2X)-3NT; X>=H = Lebensohl fast denies: p>11 !stop GF @! @2.0
+1N-(2X)-2NT-3C-3NT; X>=H = Lebensohl slow shows: p>11 stop GF @! @2.0
+
+# ---- passing an opening shows a weak hand ------------------------------------
+
+1X-P = no hope of game: p<8 @1.0
+
+...-3NT = GF @2.0

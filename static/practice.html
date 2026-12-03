@@ -170,7 +170,9 @@
                 document.title = `${treeData.name || id} | Garbridge`;
                 if (
                     scopeRootId &&
-                    !treeData.roots.some((r) => r.id === scopeRootId)
+                    !treeData.roots.some(
+                        (r) => r.id === scopeRootId && r.type !== "text",
+                    )
                 ) {
                     scopeRootId = "";
                 }
@@ -199,10 +201,12 @@
 
                 const scopeSelect = document.getElementById("scopeSelect");
                 const opts = [{ id: "", name: "Whole system" }].concat(
-                    treeData.roots.map((r) => ({
-                        id: r.id,
-                        name: r.name || "Untitled",
-                    })),
+                    treeData.roots
+                        .filter((r) => r.type !== "text")
+                        .map((r) => ({
+                            id: r.id,
+                            name: r.name || "Untitled",
+                        })),
                 );
                 scopeSelect.innerHTML = opts
                     .map(
@@ -230,7 +234,8 @@
             function scopedRoots() {
                 if (scopeRootId)
                     return treeData.roots.filter((r) => r.id === scopeRootId);
-                return treeData.roots;
+                // Text-only sections hold no cards.
+                return treeData.roots.filter((r) => r.type !== "text");
             }
 
             function meaningfulChildren(node) {

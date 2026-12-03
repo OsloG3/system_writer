@@ -37,8 +37,8 @@ conv_bonus = 0.1
 to_pass_min_len = 5
 
 1X-1Y-2Z; X<Z = reverse: 5+X 4+Z p>16 F @2.0
-1N = 12-14 balanced
-...-X = TO -- takeout
+1N = p12-14 balanced
+...-X = takeout: TO
 """
 
 
@@ -69,6 +69,10 @@ def test_parse_errors(tmp_path):
         parse_text(tmp_path, "[general]\nkr_tolerance = 1.0\n")
     with pytest.raises(ValueError, match="bad pattern step"):
         parse_text(tmp_path, "1Q-2X = nope\n")
+    with pytest.raises(ValueError, match="invalid rule token"):
+        parse_text(tmp_path, "1X = 5+X strong hand\n")
+    with pytest.raises(ValueError, match="invalid rule token"):
+        parse_text(tmp_path, "1X = reverse: 5+X p>16 strong\n")
     with pytest.raises(ValueError, match="no entries"):
         parse_text(tmp_path, "# nothing here\n")
 
@@ -199,7 +203,7 @@ def test_stayman_requires_strength(tmp_path):
     remains is the hand-description penalty on the entry itself."""
     f = tmp_path / "system.txt"
     f.write_text("1N = p15-17 balanced\n"
-                 "1N-2C = p>7.5 4+H OR p>7.5 4+S stayman ask @!\n")
+                 "1N-2C = stayman ask: p>7.5 4+H OR p>7.5 4+S @!\n")
     spec = parse_system_file(f)
     enf = SystemEnforcer(spec, spec.config())
     r = feed_all(["1N", P])

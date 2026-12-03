@@ -7,11 +7,13 @@ package main
 // auction and renders their descriptions as the website's bid alerts. The
 // grammar (generic suits X/Y/Z/W bound pairwise-distinct, opponent calls in
 // parentheses, "..." wildcard steps, "?" any-level, "!"-negated steps,
-// OR-combined clause atoms over suit comparisons / candidate shape / auction
-// state, OR-split description branches, @weight/@! attributes) and every
-// matching rule are shared with the Python side; tests/test_patterns.py
-// (Python) and patterns_test.go (Go) pin the two implementations to the same
-// cases. See models/system.txt's header for the full format documentation.
+// "/"-separated alternative calls for one step, OR-combined clause atoms over
+// suit comparisons / candidate shape / auction state, "HUMAN TEXT: RULES"
+// descriptions with strictly-validated rule tokens, OR-split rule branches,
+// @weight/@! attributes) and every matching rule are shared with the Python
+// side; tests/test_patterns.py (Python) and patterns_test.go (Go) pin the two
+// implementations to the same cases. See models/system.txt's header for the
+// full format documentation.
 //
 // The Go side only resolves and renders -- the hand-checking tokens
 // (5+X, p>16, balanced, kc=1/4, ...) and the force/double discipline are
@@ -32,6 +34,7 @@ const (
 	stepDbl
 	stepRdbl
 	stepAny // "..." -- absorbs any run of calls
+	stepAlt // "A/B/C" -- slash-separated alternative calls for one step
 )
 
 // atom kinds
@@ -82,7 +85,7 @@ var (
 	reCmp     = regexp.MustCompile(`^([CDHSNXYZWTPL])(>=|<=|!=|[<>]|=)([CDHSNXYZWTPL])$`)
 	reCnt     = regexp.MustCompile(`^(dbls|bids)_by_(us|them)(>=|=)(\d+)$`)
 	reNum     = regexp.MustCompile(`^(jump|level)(>=|<=|=)(\d+)$`)
-	reBidCmp  = regexp.MustCompile(`^(their_bid|our_bid|below)(>=|=)([1-7](?:NT|N|[CDHS]))$`)
+	reBidCmp  = regexp.MustCompile(`^(their_bid|our_bid|below)(>=|<=|>|<|=)([1-7](?:NT|N|[CDHS]))$`)
 	reIdent   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	reOrSplit = regexp.MustCompile(`\s+OR\s+`)
 	reBrace   = regexp.MustCompile(`\{([XYZWTPLO])\}`)
@@ -101,6 +104,7 @@ type patStep struct {
 	level   int  // 0 = any level ("?Y")
 	denom   byte // C D H S N or a variable letter X Y Z W
 	negated bool // "!2D": any of our bids except this one
+	alts    []patStep
 }
 
 type patAtom struct {
@@ -139,6 +143,8 @@ type patEntry struct {
 	anchored   bool // no leading "..." step
 	atomGroups [][]patAtom
 	desc       string
+	text       string // human description before the ":" (alert text)
+	rules      string // enforced rule tokens after the ":"
 	flagF      bool
 	flagGF     bool
 	flagTO     bool
@@ -204,6 +210,25 @@ func parseStep(tok string) (patStep, error) {
 	if len(tok) >= 2 && strings.HasPrefix(tok, "(") && strings.HasSuffix(tok, ")") {
 		them = true
 		tok = strings.TrimSpace(tok[1 : len(tok)-1])
+	}
+	if strings.Contains(tok, "/") {
+		// slash-separated alternatives for ONE step: "P/X/1D", "1S/2C".
+		// Each alternative is a plain step (own "!" allowed); wildcards and
+		// nested parentheses are not. Mirrors patterns.py _parse_step.
+		var alts []patStep
+		for _, part := range strings.Split(tok, "/") {
+			part = strings.TrimSpace(part)
+			if part == "" || part == "..." || strings.ContainsAny(part, "()") {
+				return patStep{}, fmt.Errorf("bad pattern step %q", tok)
+			}
+			a, err := parseStep(part)
+			if err != nil {
+				return patStep{}, err
+			}
+			a.them = them
+			alts = append(alts, a)
+		}
+		return patStep{them: them, kind: stepAlt, alts: alts}, nil
 	}
 	negated := false
 	if strings.HasPrefix(tok, "!") {
@@ -273,20 +298,18 @@ func parseAtom(a string) (patAtom, error) {
 			return patAtom{}, fmt.Errorf("bad call in atom %q", a)
 		}
 		if m[1] == "below" {
+			// "below" is candidate-relative (info.callID < call): "=" only
 			if m[2] != "=" {
 				return patAtom{}, fmt.Errorf("bad clause atom %q", a)
 			}
 			return patAtom{kind: atomBelow, call: int(id),
 				negated: negated}, nil
 		}
-		if m[2] != ">=" {
-			return patAtom{}, fmt.Errorf("bad clause atom %q", a)
-		}
 		side := byte('t')
 		if m[1] == "our_bid" {
 			side = 'u'
 		}
-		return patAtom{kind: atomBidcmp, a: side, call: int(id),
+		return patAtom{kind: atomBidcmp, a: side, op: m[2], call: int(id),
 			negated: negated}, nil
 	}
 	if c, ok := condWords[a]; ok {
@@ -363,6 +386,7 @@ func parseEntryLine(line string) (*patEntry, error) {
 	}
 	e.atomGroups = groups
 
+	// @attributes may sit anywhere in the description
 	for _, w := range strings.Fields(desc) {
 		if strings.HasPrefix(w, "@") {
 			attr := w[1:]
@@ -375,7 +399,26 @@ func parseEntryLine(line string) (*patEntry, error) {
 				return nil, fmt.Errorf("bad attribute %q in %q", w, raw)
 			}
 			e.weight = f
+		}
+	}
+	// "HUMAN TEXT: RULES" -- free alert text before the first ":", rule
+	// tokens after it (without a ":" the whole description is rules). Every
+	// rule word must be a valid token: an invalid one is an error, not inert
+	// text. Mirrors patterns.py parse_entry/_split_desc.
+	e.text, e.rules = "", desc
+	if i := strings.Index(desc, ":"); i >= 0 {
+		e.text = strings.TrimSpace(desc[:i])
+		e.rules = strings.TrimSpace(desc[i+1:])
+	}
+	for _, w := range strings.Fields(e.rules) {
+		if strings.HasPrefix(w, "@") {
 			continue
+		}
+		if !validRuleWord(w) {
+			return nil, fmt.Errorf("invalid rule token %q in %q: every word "+
+				"after the ':' must be a rule token (5+X, p>16, kc=0/3, "+
+				"balanced, openp, stop, F/GF/TO/PENALTY, OR, ...); human "+
+				"text belongs BEFORE the ':'", w, raw)
 		}
 		switch strings.Trim(w, ",:;.") {
 		case "F":
@@ -394,9 +437,51 @@ func parseEntryLine(line string) (*patEntry, error) {
 	return e, nil
 }
 
+// ruleKeywords are the non-regex rule tokens (entry keywords and the shape /
+// strength keywords), matching patterns.py _KEYWORD_TOKENS plus the "OR"
+// branch separator.
+var ruleKeywords = map[string]bool{
+	"F": true, "GF": true, "TO": true, "PENALTY": true, "OR": true,
+	"balanced": true, "bal": true, "openp": true, "no4M": true,
+	"noMajor": true, "noLong5M": true, "stop": true, "2top": true,
+}
+
+// validRuleWord reports whether w is a valid rule-section token: a length
+// (5+X, 4-6H, 8+any), points (p>16, p15-17), keycard step (kc=0/3), one of
+// the keywords, or "OR" -- optionally "!"-negated.
+func validRuleWord(w string) bool {
+	w = strings.Trim(w, ",:;.")
+	w = strings.TrimPrefix(w, "!")
+	w = strings.Trim(w, ",:;.")
+	if ruleKeywords[w] {
+		return true
+	}
+	return reLen.MatchString(w) || rePts.MatchString(w) || reKC.MatchString(w)
+}
+
 // ---- Matching ----
 
 func callMatchesStep(step patStep, call int, binds map[byte]int) bool {
+	if len(step.alts) > 0 {
+		// alternatives: the first one matching wins; a failed alternative must
+		// not leave partial suit-variable bindings behind
+		for _, a := range step.alts {
+			cp := make(map[byte]int, len(binds)+4)
+			for k, v := range binds {
+				cp[k] = v
+			}
+			if callMatchesStep(a, call, cp) {
+				for k := range binds {
+					delete(binds, k)
+				}
+				for k, v := range cp {
+					binds[k] = v
+				}
+				return true
+			}
+		}
+		return false
+	}
 	switch step.kind {
 	case stepPass:
 		return call == int(callPass)
@@ -678,7 +763,7 @@ func atomsOk(groups [][]patAtom, binds map[byte]int, st *matchState,
 				if a.a == 'u' {
 					h = st.high[us]
 				}
-				res = h >= a.call
+				res = numCmp(h, a.call, a.op)
 			case atomBelow:
 				res = info.kind == kindBid && info.callID < a.call
 			default: // atomCond

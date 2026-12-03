@@ -87,11 +87,11 @@ func TestPatternParse(t *testing.T) {
 	if !e.steps[1].them || !e.flagGF || e.weight != 1.0 {
 		t.Errorf("competition entry wrong: %+v", e)
 	}
-	e = mustEntries(t, "1NT-2C = 4+H OR 4+S stayman ask @!")[0]
+	e = mustEntries(t, "1NT-2C = stayman ask: 4+H OR 4+S @!")[0]
 	if !e.artificial || e.steps[0].denom != 'N' {
 		t.Errorf("stayman entry wrong: %+v", e)
 	}
-	e = mustEntries(t, "2X = 6-7X p4-12 weak two @! @0.1")[0]
+	e = mustEntries(t, "2X = weak two: 6-7X p4-12 @! @0.1")[0]
 	if e.weight != 0.1 || !e.artificial {
 		t.Errorf("weak two entry wrong: %+v", e)
 	}
@@ -101,7 +101,7 @@ func TestPatternParse(t *testing.T) {
 	}
 
 	// new step shapes: any level, negation, mid-pattern wildcard
-	e = mustEntries(t, "1X-...-?Y-!2Z = shapes")[0]
+	e = mustEntries(t, "1X-...-?Y-!2Z = shapes:")[0]
 	if len(e.steps) != 4 ||
 		e.steps[0].kind != stepBid || e.steps[0].level != 1 ||
 		e.steps[1].kind != stepAny ||
@@ -117,8 +117,10 @@ func TestPatternParse(t *testing.T) {
 		"1Q-2X = nope",
 		"1X = text @notanumber",
 		"1X; nonsense_atom = text",
-		"...-X = TO and PENALTY",
+		"...-X = TO PENALTY",
 		"... = only wildcard",
+		"1X = 5+X strong",
+		"2C-2D-2N = rebid: p23+ balanced @0.5",
 	} {
 		if _, err := parseEntryLine(bad); err == nil {
 			t.Errorf("parseEntryLine(%q) should fail", bad)
@@ -166,14 +168,14 @@ func TestPatternMatchGoldens(t *testing.T) {
 	}
 
 	// variables bind pairwise-distinct suits; a repeated letter binds the same
-	two := mustEntries(t, "1X-1Y = two suits")
+	two := mustEntries(t, "1X-1Y = two suits:")
 	if e, _ := matchAt(t, two, 0, []string{"1C", "P"}, "1D"); e == nil {
 		t.Error("1C then 1D should match 1X-1Y")
 	}
 	if e, _ := matchAt(t, two, 0, []string{"1C", "P"}, "1C"); e != nil {
 		t.Error("X and Y bound the same suit")
 	}
-	raise := mustEntries(t, "1X-2X = raise")
+	raise := mustEntries(t, "1X-2X = raise:")
 	if e, _ := matchAt(t, raise, 0, []string{"1S", "P"}, "2S"); e == nil {
 		t.Error("same letter should bind the same suit")
 	}
@@ -182,12 +184,12 @@ func TestPatternMatchGoldens(t *testing.T) {
 	}
 	// a variable MAY bind a literal suit of the pattern (XYZ over 1C needs
 	// exactly that); an explicit != clause excludes instead
-	xyz := mustEntries(t, "1X-1Y-1Z-2C = xyz relay")
+	xyz := mustEntries(t, "1X-1Y-1Z-2C = xyz relay:")
 	if e, _ := matchAt(t, xyz, 0,
 		[]string{"1C", "P", "1D", "P", "1H", "P"}, "2C"); e == nil {
 		t.Error("XYZ over a 1C opening should match")
 	}
-	art := mustEntries(t, "1H-2X; X!=H = artificial")
+	art := mustEntries(t, "1H-2X; X!=H = artificial:")
 	if e, _ := matchAt(t, art, 0, []string{"1H", "P"}, "2D"); e == nil {
 		t.Error("2D over 1H should match 1H-2X; X!=H")
 	}
@@ -213,11 +215,11 @@ func TestPatternMatchGoldens(t *testing.T) {
 	}
 
 	// wildcard tail vs anchored
-	tail := mustEntries(t, "...-2N = anywhere")
+	tail := mustEntries(t, "...-2N = anywhere:")
 	if e, _ := matchAt(t, tail, 0, []string{"1C", "P", "1D", "P", "1H", "P"}, "2N"); e == nil {
 		t.Error("wildcard should match late in the auction")
 	}
-	open2n := mustEntries(t, "2N = opening")
+	open2n := mustEntries(t, "2N = opening:")
 	if e, _ := matchAt(t, open2n, 0, []string{"1C", "P", "1D", "P", "1H", "P"}, "2N"); e != nil {
 		t.Error("anchored 2N matched late in the auction")
 	}
@@ -238,15 +240,15 @@ func TestPatternMatchGoldens(t *testing.T) {
 	}
 
 	// first match wins in file order
-	a := mustEntries(t, "...-X = first", "...-X = second")
-	if e, _ := matchAt(t, a, 0, []string{"1H"}, "X"); e == nil || e.desc != "first" {
+	a := mustEntries(t, "...-X = first:", "...-X = second:")
+	if e, _ := matchAt(t, a, 0, []string{"1H"}, "X"); e == nil || e.text != "first" {
 		t.Errorf("first-match-wins broken: %+v", e)
 	}
 }
 
 func TestWildcardLevelNegationAndMidAny(t *testing.T) {
 	// ?Y = a suit at any level
-	e := mustEntries(t, "...-?Y = any level")[0]
+	e := mustEntries(t, "...-?Y = any level:")[0]
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "P"}, "3D"); got == nil {
 		t.Error("?Y should match a 3-level suit")
 	}
@@ -254,7 +256,7 @@ func TestWildcardLevelNegationAndMidAny(t *testing.T) {
 		t.Error("?Y matched NT")
 	}
 	// !2D = any of our bids except 2D
-	e = mustEntries(t, "1X-1Y-1Z-2C-!2D = relay break")[0]
+	e = mustEntries(t, "1X-1Y-1Z-2C-!2D = relay break:")[0]
 	pre := []string{"1C", "P", "1D", "P", "1H", "P", "2C", "P"}
 	if got, _ := matchAt(t, []*patEntry{e}, 0, pre, "2H"); got == nil {
 		t.Error("relay break should match 2H")
@@ -267,11 +269,11 @@ func TestWildcardLevelNegationAndMidAny(t *testing.T) {
 	}
 	// a mid-pattern "..." absorbs any run of calls; without it an
 	// intervening bid breaks the pattern
-	e = mustEntries(t, "1X-...-2X = raise later")[0]
+	e = mustEntries(t, "1X-...-2X = raise later:")[0]
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "1D"}, "2C"); got == nil {
 		t.Error("mid ... should absorb the intervening bid")
 	}
-	e = mustEntries(t, "1X-2X = raise directly")[0]
+	e = mustEntries(t, "1X-2X = raise directly:")[0]
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "1D"}, "2C"); got != nil {
 		t.Error("intervening bid matched without ...")
 	}
@@ -279,19 +281,19 @@ func TestWildcardLevelNegationAndMidAny(t *testing.T) {
 
 func TestCandidateAtoms(t *testing.T) {
 	// jump: 1C-P-2D is a single "jump" (1D was available)
-	e := mustEntries(t, "...-2Z; jump=1 = jump shift")[0]
+	e := mustEntries(t, "...-2Z; jump=1 = jump shift:")[0]
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "P"}, "2D"); got == nil {
 		t.Error("jump=1 should match")
 	}
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "P", "1D", "P"}, "2D"); got != nil {
 		t.Error("jump=0 matched jump=1")
 	}
-	e = mustEntries(t, "...-2Z; jump=0 = cheapest")[0]
+	e = mustEntries(t, "...-2Z; jump=0 = cheapest:")[0]
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "P", "1D", "P"}, "2D"); got == nil {
 		t.Error("jump=0 should match")
 	}
 	// below=4H
-	e = mustEntries(t, "...-?Y; below=4H = below four hearts")[0]
+	e = mustEntries(t, "...-?Y; below=4H = below four hearts:")[0]
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1S", "P"}, "4D"); got == nil {
 		t.Error("4D is below 4H")
 	}
@@ -299,7 +301,7 @@ func TestCandidateAtoms(t *testing.T) {
 		t.Error("4S is not below 4H")
 	}
 	// level>=3
-	e = mustEntries(t, "...-?Z; level>=3 = high")[0]
+	e = mustEntries(t, "...-?Z; level>=3 = high:")[0]
 	if got, _ := matchAt(t, []*patEntry{e}, 0, []string{"1H"}, "3C"); got == nil {
 		t.Error("level 3 should match level>=3")
 	}
@@ -362,25 +364,25 @@ func TestPatternStateConditions(t *testing.T) {
 	if st.passesSinceBid != 2 || st.activity[1] != 0 {
 		t.Fatalf("state wrong: %+v", st)
 	}
-	bal := mustEntries(t, "...-1S; balancing = balance seat")
+	bal := mustEntries(t, "...-1S; balancing = balance seat:")
 	if e, _ := matchAt(t, bal, 0, []string{"1H", "P", "P"}, "1S"); e == nil {
 		t.Error("balancing condition failed")
 	}
-	unc := mustEntries(t, "...-1S; uncontested = quiet")
+	unc := mustEntries(t, "...-1S; uncontested = quiet:")
 	if e, _ := matchAt(t, unc, 0, []string{"1H", "P", "P"}, "1S"); e != nil {
 		t.Error("uncontested matched a contested auction")
 	}
 	if e, _ := matchAt(t, unc, 0, []string{"P", "P"}, "1S"); e == nil {
 		t.Error("uncontested should match after passes")
 	}
-	passed := mustEntries(t, "...-1S; passed = we passed")
+	passed := mustEntries(t, "...-1S; passed = we passed:")
 	if e, _ := matchAt(t, passed, 0, []string{"P", "P", "1C", "P", "P"}, "1S"); e == nil {
 		t.Error("passed-hand condition failed")
 	}
 	if e, _ := matchAt(t, passed, 0, []string{"1C", "P"}, "1S"); e != nil {
 		t.Error("passed matched a hand that never called")
 	}
-	ourbid := mustEntries(t, "...-2D; our_bid>=1C = we opened")
+	ourbid := mustEntries(t, "...-2D; our_bid>=1C = we opened:")
 	if e, _ := matchAt(t, ourbid, 0, []string{"1C", "1H"}, "2D"); e == nil {
 		t.Error("our_bid condition failed")
 	}
@@ -390,14 +392,14 @@ func TestPatternStateConditions(t *testing.T) {
 }
 
 func TestNewConditions(t *testing.T) {
-	op := mustEntries(t, "...-1N; opener = rebid")
+	op := mustEntries(t, "...-1N; opener = rebid:")
 	if e, _ := matchAt(t, op, 0, []string{"1C", "P", "1D", "P"}, "1N"); e == nil {
 		t.Error("opener condition failed")
 	}
 	if e, _ := matchAt(t, op, 0, []string{"1C", "P"}, "1N"); e != nil {
 		t.Error("opener matched a non-opener")
 	}
-	fourth := mustEntries(t, "...-2S; fourth = fourth suit")
+	fourth := mustEntries(t, "...-2S; fourth = fourth suit:")
 	if e, _ := matchAt(t, fourth, 0,
 		[]string{"1C", "P", "1H", "P", "2D", "P"}, "2S"); e == nil {
 		t.Error("fourth condition failed")
@@ -405,7 +407,7 @@ func TestNewConditions(t *testing.T) {
 	if e, _ := matchAt(t, fourth, 0, []string{"1C", "P", "1H", "P"}, "2S"); e != nil {
 		t.Error("fourth matched with only two side suits")
 	}
-	noxyz := mustEntries(t, "...-2C; noxyz = not xyz")
+	noxyz := mustEntries(t, "...-2C; noxyz = not xyz:")
 	if e, _ := matchAt(t, noxyz, 0,
 		[]string{"1C", "P", "1D", "P", "1H", "P"}, "2C"); e != nil {
 		t.Error("noxyz matched a live XYZ auction")
@@ -413,14 +415,14 @@ func TestNewConditions(t *testing.T) {
 	if e, _ := matchAt(t, noxyz, 0, []string{"1C", "1S", "1H", "P"}, "2C"); e == nil {
 		t.Error("noxyz failed after interference")
 	}
-	ns := mustEntries(t, "...-2S; newsuit = new suit for hero")
+	ns := mustEntries(t, "...-2S; newsuit = new suit for hero:")
 	if e, _ := matchAt(t, ns, 0, []string{"1C", "P"}, "2S"); e == nil {
 		t.Error("newsuit failed")
 	}
 	if e, _ := matchAt(t, ns, 0, []string{"1S", "P", "1D", "P"}, "2S"); e != nil {
 		t.Error("newsuit matched hero's own suit")
 	}
-	twoone := mustEntries(t, "1X-...-2Y; first, bids_by_them=0 = 2/1")
+	twoone := mustEntries(t, "1X-...-2Y; first, bids_by_them=0 = 2/1:")
 	if e, _ := matchAt(t, twoone, 0, []string{"1C", "P"}, "2D"); e == nil {
 		t.Error("2/1 should match")
 	}
@@ -438,24 +440,24 @@ func TestPatternRenderDesc(t *testing.T) {
 	if got := renderDesc(e, b); got != "5+ ♣ 4+ ♦ 16+ pts forcing" {
 		t.Errorf("reverse render: %q", got)
 	}
-	e, b = matchAt(t, mustEntries(t, "1NT-2C = 4+H OR 4+S stayman ask @! @1.0"),
+	e, b = matchAt(t, mustEntries(t, "1NT-2C = stayman ask: 4+H OR 4+S @! @1.0"),
 		0, []string{"1N", "P"}, "2C")
-	if got := renderDesc(e, b); got != "4+ ♥ or 4+ ♠ stayman ask" {
+	if got := renderDesc(e, b); got != "stayman ask 4+ ♥ or 4+ ♠" {
 		t.Errorf("stayman render: %q", got)
 	}
-	e, _ = matchAt(t, mustEntries(t, "...-X = TO takeout"), 0, []string{"1H"}, "X")
+	e, _ = matchAt(t, mustEntries(t, "...-X = takeout: TO"), 0, []string{"1H"}, "X")
 	if got := renderDesc(e, nil); got != "takeout takeout" {
 		t.Errorf("TO render: %q", got)
 	}
-	e, b = matchAt(t, mustEntries(t, "2X = 6-7X p4-12 weak two"), 0, nil, "2S")
-	if got := renderDesc(e, b); got != "6-7 ♠ 4-12 pts weak two" {
+	e, b = matchAt(t, mustEntries(t, "2X = weak two: 6-7X p4-12"), 0, nil, "2S")
+	if got := renderDesc(e, b); got != "weak two 6-7 ♠ 4-12 pts" {
 		t.Errorf("weak two render: %q", got)
 	}
 }
 
 func TestContextRefs(t *testing.T) {
 	// T = our side's last suit
-	e := mustEntries(t, "...-4N; we_bid = RKCB for {T}")[0]
+	e := mustEntries(t, "...-4N; we_bid = RKCB for {T}:")[0]
 	ent, b := matchAt(t, []*patEntry{e}, 0, []string{"1S", "P", "2S", "P"}, "4N")
 	if ent == nil || b['T'] != 3 {
 		t.Fatalf("T binding wrong: %v %v", ent, b)
@@ -464,7 +466,7 @@ func TestContextRefs(t *testing.T) {
 		t.Errorf("T render: %q", got)
 	}
 	// L = the opponents' last suit
-	e = mustEntries(t, "...-?Y; Y=L = cuebid of {L}")[0]
+	e = mustEntries(t, "...-?Y; Y=L = cuebid of {L}:")[0]
 	ent, b = matchAt(t, []*patEntry{e}, 0, []string{"1H"}, "2H")
 	if ent == nil || b['L'] != 2 || b['Y'] != 2 {
 		t.Fatalf("L binding wrong: %v %v", ent, b)
@@ -473,7 +475,7 @@ func TestContextRefs(t *testing.T) {
 		t.Errorf("L render: %q", got)
 	}
 	// P = partner's last suit
-	e = mustEntries(t, "...-?Y; partnerbid, Y!=P = short {Y} fit {P}")[0]
+	e = mustEntries(t, "...-?Y; partnerbid, Y!=P = short {Y} fit {P}:")[0]
 	ent, b = matchAt(t, []*patEntry{e}, 0, []string{"1S", "P"}, "4D")
 	if ent == nil || b['P'] != 3 {
 		t.Fatalf("P binding wrong: %v %v", ent, b)
@@ -482,19 +484,19 @@ func TestContextRefs(t *testing.T) {
 		t.Errorf("P render: %q", got)
 	}
 	// O = the other major of the candidate's major
-	e = mustEntries(t, "1N-2C-2D-3X; X>=H = 4+X and 5+O")[0]
+	e = mustEntries(t, "1N-2C-2D-3X; X>=H = 4+X 5+O")[0]
 	ent, b = matchAt(t, []*patEntry{e}, 0,
 		[]string{"1N", "P", "2C", "P", "2D", "P"}, "3H")
 	if ent == nil || b['O'] != 3 {
 		t.Fatalf("O binding wrong: %v %v", ent, b)
 	}
-	if got := renderDesc(e, b); got != "4+ ♥ and 5+ ♠" {
+	if got := renderDesc(e, b); got != "4+ ♥ 5+ ♠" {
 		t.Errorf("O render: %q", got)
 	}
 }
 
 func TestPatternAlertForCall(t *testing.T) {
-	spec, err := parseSystem("1N = 15-17 balanced\n\n1N = p10-12 balanced @1.0\n1H-2C =\n")
+	spec, err := parseSystem("1N = p15-17 balanced\n\n1N = p10-12 balanced @1.0\n1H-2C =\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,11 +506,11 @@ func TestPatternAlertForCall(t *testing.T) {
 	// first match wins in file order
 	alerts := spec.callAlerts(0, []string{"1N"}, 0)
 	a, _ := alerts[0].(*bidAlert)
-	if a == nil || a.Text != "15-17 balanced" {
+	if a == nil || a.Text != "15-17 pts balanced" {
 		t.Fatalf("first match should win: %+v", alerts[0])
 	}
 	// an entry with an empty description suppresses the alert
-	spec2, err := parseSystem("1N = 15-17 balanced\n1H-2C = @0")
+	spec2, err := parseSystem("1N = p15-17 balanced\n1H-2C = @0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +518,7 @@ func TestPatternAlertForCall(t *testing.T) {
 		t.Errorf("empty description should suppress: %+v", got[2])
 	}
 	// no match -> no alert
-	spec3, _ := parseSystem("2X = weak two")
+	spec3, _ := parseSystem("2X = weak two:")
 	if got := spec3.callAlerts(0, []string{"1N"}, 0); got != nil {
 		t.Errorf("uncovered call should have no alert: %+v", got)
 	}
@@ -525,7 +527,7 @@ func TestPatternAlertForCall(t *testing.T) {
 func TestPatternKVRouting(t *testing.T) {
 	// bare-identifier lines stay key = value even when unknown to Go;
 	// call tokens and pattern-shaped lines become entries
-	spec, err := parseSystem("kr_tolerance = 0.5\nsome_future_key = 7\n\nP = a passed-hand note\n2H = weak")
+	spec, err := parseSystem("kr_tolerance = 0.5\nsome_future_key = 7\n\nP = a passed-hand note:\n2H = weak:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,5 +541,189 @@ func TestPatternKVRouting(t *testing.T) {
 	if _, err := parseSystem("[general]\nkr_tolerance = 1.0\n"); err == nil ||
 		!strings.Contains(err.Error(), "INI sections are gone") {
 		t.Errorf("section headers should fail: %v", err)
+	}
+}
+
+func TestPatternSlashAlternatives(t *testing.T) {
+	// "/" separates alternative calls for ONE step: "(P/X/1D)" is their
+	// pass, double or 1D
+	e := mustEntries(t, "1X-(P/X/1D)-1Y = response: 4+Y @1.0")[0]
+	alt := e.steps[1]
+	if alt.kind != stepAlt || !alt.them || len(alt.alts) != 3 {
+		t.Fatalf("alt step wrong: %+v", alt)
+	}
+	if alt.alts[0].kind != stepPass || alt.alts[1].kind != stepDbl ||
+		alt.alts[2].kind != stepBid || alt.alts[2].level != 1 ||
+		alt.alts[2].denom != 'D' {
+		t.Errorf("alt members wrong: %+v", alt.alts)
+	}
+	if ent, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "P"}, "1H"); ent != e {
+		t.Error("P alternative should match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "X"}, "1H"); ent != e {
+		t.Error("X alternative should match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "1D"}, "1H"); ent != e {
+		t.Error("1D alternative should match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "1S"}, "1H"); ent != nil {
+		t.Error("1S must not match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e}, 0, []string{"1C", "XX"}, "1H"); ent != nil {
+		t.Error("XX must not match")
+	}
+
+	// our-side alternatives: partner overcalled 1S or 2C, we bid 2D
+	e2 := mustEntries(t, "(1X)-1S/2C-2D = cuebid raise: 4+D @1.0")[0]
+	if e2.steps[1].them || e2.steps[1].kind != stepAlt {
+		t.Fatalf("our alt step wrong: %+v", e2.steps[1])
+	}
+	// dealer E: (1H by W), 1S/2C by N, opponent pass, 2D by S
+	if ent, _ := matchAt(t, []*patEntry{e2}, 1, []string{"1H", "1S", "P"}, "2D"); ent != e2 {
+		t.Error("1S alternative should match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e2}, 1, []string{"1H", "2C", "P"}, "2D"); ent != e2 {
+		t.Error("2C alternative should match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e2}, 1, []string{"1H", "2H", "P"}, "2D"); ent != nil {
+		t.Error("2H must not match")
+	}
+
+	// suit variables bind through the alternative that matched
+	e3 := mustEntries(t, "(1X/1Y)-2X = their-suit raise: 3+X @1.0")[0]
+	ent, b := matchAt(t, []*patEntry{e3}, 1, []string{"1C"}, "2C")
+	if ent != e3 || b['X'] != 0 {
+		t.Errorf("X should bind to clubs: %v %v", ent, b)
+	}
+	if ent, _ := matchAt(t, []*patEntry{e3}, 1, []string{"1C"}, "2D"); ent != nil {
+		t.Error("2D must not match X=clubs")
+	}
+	ent, b = matchAt(t, []*patEntry{e3}, 1, []string{"1D"}, "2D")
+	if ent != e3 || b['X'] != 1 {
+		t.Errorf("X should rebind to diamonds: %v %v", ent, b)
+	}
+
+	// a candidate step may itself be an alternative group
+	e4 := mustEntries(t, "1X-1Y-2N/3N; opener = invitational: p10-12 @1.0")[0]
+	if e4.steps[2].kind != stepAlt {
+		t.Fatalf("last step should be alt: %+v", e4.steps[2])
+	}
+	if ent, _ := matchAt(t, []*patEntry{e4}, 0, []string{"1C", "P", "1H", "P"}, "2N"); ent != e4 {
+		t.Error("2N alternative should match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e4}, 0, []string{"1C", "P", "1H", "P"}, "3N"); ent != e4 {
+		t.Error("3N alternative should match")
+	}
+	if ent, _ := matchAt(t, []*patEntry{e4}, 0, []string{"1C", "P", "1H", "P"}, "2D"); ent != nil {
+		t.Error("2D must not match")
+	}
+
+	for _, bad := range []string{
+		"1X-(P/...)-1Y = x:",
+		"1X-(P/(1D))-1Y = x:",
+		"1X-/1Y = x:",
+	} {
+		if _, err := parseEntryLine(bad); err == nil {
+			t.Errorf("parseEntryLine(%q) should fail", bad)
+		}
+	}
+}
+
+func TestPatternDescStrictRules(t *testing.T) {
+	// "HUMAN TEXT: RULES" -- text before the first ":" is free alert text,
+	// everything after it must parse as rule tokens
+	e := mustEntries(t, "1X-1Y-2Z; X<Z = reverse: 5+X 4+Z p>16 F @2.0")[0]
+	if e.text != "reverse" || e.rules != "5+X 4+Z p>16 F @2.0" ||
+		e.desc != "reverse: 5+X 4+Z p>16 F @2.0" {
+		t.Errorf("split wrong: %+v", e)
+	}
+	if !e.flagF {
+		t.Error("flags must come from the rules section")
+	}
+	// no colon: the whole description is rules
+	e = mustEntries(t, "1N = p15-17 balanced")[0]
+	if e.text != "" || e.rules != "p15-17 balanced" {
+		t.Errorf("rules-only split wrong: %+v", e)
+	}
+	// text-only descriptions end with the colon; attrs stay line-level
+	e = mustEntries(t, "...-6X = small slam to play: @0")[0]
+	if e.text != "small slam to play" || e.weight != 0.0 {
+		t.Errorf("text-only split wrong: %+v", e)
+	}
+	// free text where rules belong is a hard error, not inert text
+	for _, bad := range []string{
+		"2X = 5-7X weak two strong @0.5",
+		"2C-2D-2N = strong 2C rebid: p23+ balanced @0.5",
+		"1N-2C-2D-3H = smolen: 4+H and 5+S GF @!",
+	} {
+		_, err := parseEntryLine(bad)
+		if err == nil || !strings.Contains(err.Error(), "invalid rule token") {
+			t.Errorf("parseEntryLine(%q) should fail on invalid rules: %v", bad, err)
+		}
+	}
+}
+
+func TestPatternBidcmpOperators(t *testing.T) {
+	// their_bid/our_bid accept >=, <=, >, <, = against the side's highest bid
+	// (0 when silent). dealer N; N passes, E (them) bids, S (us) is candidate.
+	le := mustEntries(t, "...-2N; their_bid<=2H = low: p>10")
+	ge := mustEntries(t, "...-2N; their_bid>=2S = high: p>10")
+	if e, _ := matchAt(t, le, 0, []string{"P", "1S"}, "2N"); e == nil {
+		t.Error("1S should satisfy their_bid<=2H")
+	}
+	if e, _ := matchAt(t, le, 0, []string{"P", "2H"}, "2N"); e == nil {
+		t.Error("2H (boundary) should satisfy their_bid<=2H")
+	}
+	if e, _ := matchAt(t, le, 0, []string{"P", "2S"}, "2N"); e != nil {
+		t.Error("2S must not satisfy their_bid<=2H")
+	}
+	if e, _ := matchAt(t, ge, 0, []string{"P", "2S"}, "2N"); e == nil {
+		t.Error("2S (boundary) should satisfy their_bid>=2S")
+	}
+	if e, _ := matchAt(t, ge, 0, []string{"P", "1S"}, "2N"); e != nil {
+		t.Error("1S must not satisfy their_bid>=2S")
+	}
+
+	// strict > and <
+	gt := mustEntries(t, "...-2N; their_bid>2H = over: p>10")
+	lt := mustEntries(t, "...-2N; their_bid<2H = under: p>10")
+	if e, _ := matchAt(t, gt, 0, []string{"P", "2S"}, "2N"); e == nil {
+		t.Error("2S should satisfy their_bid>2H")
+	}
+	if e, _ := matchAt(t, gt, 0, []string{"P", "2H"}, "2N"); e != nil {
+		t.Error("2H must not satisfy their_bid>2H")
+	}
+	if e, _ := matchAt(t, lt, 0, []string{"P", "1S"}, "2N"); e == nil {
+		t.Error("1S should satisfy their_bid<2H")
+	}
+	if e, _ := matchAt(t, lt, 0, []string{"P", "2H"}, "2N"); e != nil {
+		t.Error("2H must not satisfy their_bid<2H")
+	}
+
+	// exact "="
+	eq := mustEntries(t, "...-2N; their_bid=1S = exact: p>10")
+	if e, _ := matchAt(t, eq, 0, []string{"P", "1S"}, "2N"); e == nil {
+		t.Error("1S should satisfy their_bid=1S")
+	}
+	if e, _ := matchAt(t, eq, 0, []string{"P", "2S"}, "2N"); e != nil {
+		t.Error("2S must not satisfy their_bid=1S")
+	}
+
+	// silent opponents: high is 0 -> <=X true, >=X false
+	if e, _ := matchAt(t, le, 0, []string{"P", "P"}, "2N"); e == nil {
+		t.Error("silent opponents should satisfy their_bid<=2H")
+	}
+	if e, _ := matchAt(t, ge, 0, []string{"P", "P"}, "2N"); e != nil {
+		t.Error("silent opponents must not satisfy their_bid>=2S")
+	}
+
+	// below= stays candidate-relative and "=" only
+	for _, bad := range []string{
+		"...-?Y; below<=4H = cheap: p>10",
+		"...-2N; their_bid~2H = bogus: p>10",
+	} {
+		if _, err := parseEntryLine(bad); err == nil {
+			t.Errorf("parseEntryLine(%q) should fail", bad)
+		}
 	}
 }

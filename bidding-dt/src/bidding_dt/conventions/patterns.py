@@ -25,6 +25,11 @@ Pattern      steps joined by "-", matched against the auction from the
              "..." makes the entry match any position). Parentheses mark an
              OPPONENT call ("(1Y)", "(P)"); bare steps are calls by the
              partnership of the described call (the candidate's side).
+             "/" separates ALTERNATIVE calls for one step: "1X-(P/X/1D)-1Y"
+             matches when the opponent passed, doubled or bid 1D; "(1X)-1S/
+             2C-2D" matches either overcall. Alternatives may carry their own
+             "!" negation and suit variables (bound by the alternative that
+             matched); "..." and parentheses are not allowed inside them.
              Without a leading "...", the pattern is anchored at the start of
              the auction: leading passes are skipped (unless the first step
              is a pass) and opponent passes between steps are skipped
@@ -43,10 +48,19 @@ Clauses      after ";" (or ":"), OR-combined groups of AND atoms:
                        first | opener | partnerbid | newsuit | webid |
                        notopening | noxyz | fourth | we_xx | they_xx |
                        dbls_by_us>=N | dbls_by_them>=N | bids_by_them=0 |
-                       their_bid>=4S | our_bid>=1C
+                       their_bid{>=,<=,>,<,=}4S | our_bid{>=,...}1C
+                       (their_bid/our_bid compare that side's HIGHEST bid so
+                       far -- 0 when silent, so their_bid<=2H holds when they
+                       have not bid; below= stays candidate-relative)
                any condition may be negated with a leading "!" (!passed).
 
-Description  the alert text AND the training spec. " OR " (uppercase, own
+Description  "HUMAN TEXT: RULES" -- the alert text AND the training spec.
+             Anything before the first ":" is free alert text (rendered with
+             the {X}/{T}/... suit symbols resolved, never enforced);
+             everything AFTER it must parse as rule tokens -- an invalid word
+             there is a hard error, not inert text. Without a ":" the whole
+             description is rules; a text-only description ends with the ":"
+             ("small slam to play: @0"). " OR " (uppercase, own
              word) splits multiway alternatives: the call is consistent when
              the hand satisfies ALL checkable tokens of ANY branch; a branch
              with no checkable token is a wildcard (lenient by design).
@@ -77,7 +91,6 @@ Description  the alert text AND the training spec. " OR " (uppercase, own
              (to_pass_min_len in their suit) or for pulling a PENALTY
              double with length there (penalty_pull_max_len).
              {X} {T} {P} {L} {O} in the text render as suit symbols.
-             Everything else is free alert text.
 
 Attributes   @N weight (default 1.0; @0 = alert-only: nothing is enforced or
              latched). A matched entry with weight > 0 REPLACES the built-in
@@ -120,7 +133,7 @@ _CMP_RE = re.compile(r"^([CDHSN" + VAR_CHARS + CTX_CHARS + r"])"
                      r"([CDHSN" + VAR_CHARS + CTX_CHARS + r"])$")
 _CNT_RE = re.compile(r"^(dbls|bids)_by_(us|them)(>=|=)(\d+)$")
 _NUMATOM_RE = re.compile(r"^(jump|level)(>=|<=|=)(\d+)$")
-_BIDCMP_RE = re.compile(r"^(their_bid|our_bid|below)(>=|=)"
+_BIDCMP_RE = re.compile(r"^(their_bid|our_bid|below)(>=|<=|>|<|=)"
                         r"([1-7](?:NT|N|[CDHS]))$")
 _COND_WORDS = frozenset({
     "gf", "uncontested", "contested", "balancing", "passed", "first",
@@ -169,10 +182,11 @@ def call_id_of(name: str) -> int:
 @dataclass(frozen=True)
 class Step:
     them: bool          # parenthesized = opponent call
-    kind: str           # bid | pass | dbl | rdbl | any ("...")
+    kind: str           # bid | pass | dbl | rdbl | any ("...") | alt ("A/B")
     level: int = 0      # 0 = any level ("?Y")
     denom: str = ""     # C D H S N or a variable letter (bid steps only)
     negated: bool = False   # "!2D": any of our bids except this one
+    alts: tuple = ()    # kind == "alt": the "/"-separated alternative steps
 
 
 @dataclass(frozen=True)
@@ -211,11 +225,13 @@ class Entry:
     steps: tuple
     anchored: bool                        # no leading "..." step
     atoms: tuple                          # OR-groups of AND-atoms
-    desc: str
+    desc: str                             # full description (alert rendering)
     branches: tuple                       # tuple[tuple[Token, ...], ...]
     flags: frozenset                      # F / GF / TO / PENALTY
     weight: float = 1.0
     artificial: bool = False
+    text: str = ""                        # human description before the ":"
+    rules: str = ""                       # enforced rule tokens after the ":"
 
     @property
     def checkable(self) -> bool:
@@ -235,6 +251,18 @@ def _parse_step(tok: str) -> Step:
         return Step(them=False, kind="any")
     if tok.startswith("(") and tok.endswith(")"):
         them, tok = True, tok[1:-1].strip()
+    if "/" in tok:
+        # slash-separated alternatives for ONE step: "P/X/1D", "1S/2C".
+        # Each alternative is a plain step (own "!" allowed); wildcards and
+        # nested parentheses are not.
+        alts = []
+        for part in tok.split("/"):
+            part = part.strip()
+            if not part or part == "..." or "(" in part or ")" in part:
+                raise ValueError(f"bad pattern step {tok!r}")
+            a = _parse_step(part)
+            alts.append(Step(them, a.kind, a.level, a.denom, a.negated))
+        return Step(them=them, kind="alt", alts=tuple(alts))
     negated = False
     if tok.startswith("!"):
         negated, tok = True, tok[1:].strip()
@@ -276,12 +304,11 @@ def _parse_atom(atom: str) -> Atom:
         which, op = m.group(1), m.group(2)
         cid = call_id_of(m.group(3))
         if which == "below":
+            # "below" is candidate-relative (info.call_id < cid): "=" only
             if op != "=":
                 raise ValueError(f"bad clause atom {atom!r}")
             return Atom("below", call=cid, negated=negated)
-        if op != ">=":
-            raise ValueError(f"bad clause atom {atom!r}")
-        return Atom("bidcmp", which, ">=", "", call=cid, negated=negated)
+        return Atom("bidcmp", which, op, "", call=cid, negated=negated)
     if atom in _COND_WORDS:
         return Atom("cond", a=atom, negated=negated)
     raise ValueError(f"bad clause atom {atom!r}")
@@ -356,15 +383,37 @@ def suspicious_token(word: str) -> str | None:
 
 
 def entry_warnings(entry) -> list:
-    """Authoring warnings for one entry's description (misspelled tokens)."""
+    """Authoring warnings for one entry's HUMAN description text.
+
+    The rules section is validated at parse time (an invalid token there is
+    an error), so this lints the free text before the ":": HAND-CHECKABLE
+    rule tokens (lengths, points, kc, balanced, ...) sitting there are
+    rendered into the alert but NEVER enforced -- they belong after the ":"
+    -- and misspelled tokens are flagged as before. The F/GF/TO/PENALTY
+    keywords are exempt from the first lint: they commonly appear inside
+    human labels ("GF jump shift", "penalty double").
+    """
     out = []
-    for word in entry.desc.split():
+    for word in entry.text.split():
         if word.startswith("@") or word.strip(",:;.") == "OR":
+            continue
+        if _parse_token(word).kind in _CHECKABLE_KINDS:
+            out.append(f"{entry.pat}: rule token {word!r} in the human "
+                       f"description is not enforced; move it after the ':'")
             continue
         reason = suspicious_token(word)
         if reason:
             out.append(f"{entry.pat}: {reason}")
     return out
+
+
+def _split_desc(desc: str) -> tuple:
+    """(human text, rules) of a description: free text before the first ":",
+    rule tokens after it; without a ":" the whole description is rules."""
+    i = desc.find(":")
+    if i < 0:
+        return "", desc.strip()
+    return desc[:i].strip(), desc[i + 1:].strip()
 
 
 def parse_entry(line: str) -> Entry:
@@ -373,6 +422,12 @@ def parse_entry(line: str) -> Entry:
     The description separator is an "=" that is not part of a >=/<= clause
     atom; a line without one is a pattern with an empty description (which
     suppresses the alert for matching calls).
+
+    The description is "HUMAN TEXT: RULES": anything before the first ":" is
+    free alert text, everything after it must parse as rule tokens (lengths,
+    points, kc steps, keywords, OR branches) -- an unparseable word there is
+    an error, not inert text. Without a ":" the whole description is rules,
+    so a text-only description must end with the colon.
     """
     raw = line.strip()
     m = _desc_sep(raw)
@@ -393,21 +448,35 @@ def parse_entry(line: str) -> Entry:
     anchored = steps[0].kind != "any"
     atoms = _parse_atoms(clause) if clause else ()
 
+    text, rules = _split_desc(desc)
     weight, artificial = 1.0, False
-    branches, cur = [], []
-    for word in desc.split():
+    for word in desc.split():        # @attributes may sit anywhere
         if word.startswith("@"):
             attr = word[1:]
             if attr == "!":
                 artificial = True
             else:
-                weight = float(attr)
+                try:
+                    weight = float(attr)
+                except ValueError:
+                    raise ValueError(
+                        f"bad attribute {word!r} in {raw!r}") from None
+    branches, cur = [], []
+    for word in rules.split():
+        if word.startswith("@"):
             continue
         if word.strip(",:;.") == "OR":
             branches.append(tuple(cur))
             cur = []
             continue
-        cur.append(_parse_token(word))
+        tok = _parse_token(word)
+        if tok.kind == "text":
+            raise ValueError(
+                f"invalid rule token {word!r} in {raw!r}: every word after "
+                f"the ':' must be a rule token (5+X, p>16, kc=0/3, balanced, "
+                f"openp, stop, F/GF/TO/PENALTY, OR, ...); human text belongs "
+                f"BEFORE the ':'")
+        cur.append(tok)
     branches.append(tuple(cur))
     flags = frozenset(t.kind for br in branches for t in br
                       if t.kind in ("F", "GF", "TO", "PENALTY"))
@@ -416,7 +485,7 @@ def parse_entry(line: str) -> Entry:
     return Entry(raw=raw, pat=pat, steps=steps, anchored=anchored,
                  atoms=atoms, desc=desc,
                  branches=tuple(branches), flags=flags, weight=weight,
-                 artificial=artificial)
+                 artificial=artificial, text=text, rules=rules)
 
 
 # The description separator: an "=" surrounded by whitespace (or ending the
@@ -435,6 +504,16 @@ def _desc_sep(s: str) -> int:
 # ---------------------------------------------------------------------------
 
 def _call_matches(step: Step, call: int, binds: dict) -> bool:
+    if step.alts:
+        # alternatives: the first one matching wins; a failed alternative must
+        # not leave partial suit-variable bindings behind
+        for a in step.alts:
+            trial = dict(binds)
+            if _call_matches(a, call, trial):
+                binds.clear()
+                binds.update(trial)
+                return True
+        return False
     if step.kind == "pass":
         return call == CALL_PASS
     if step.kind == "dbl":
@@ -473,6 +552,8 @@ def _last_step_possible(step: Step, action: int) -> bool:
     variable step (``!?Z``) matches any bid depending on what the variable
     binds to, so it is always kept.
     """
+    if step.alts:
+        return any(_last_step_possible(a, action) for a in step.alts)
     if step.kind == "any":
         return True
     if step.kind == "pass":
@@ -749,7 +830,16 @@ def _atoms_ok(groups, binds: dict, st: MatchState, info, reader,
                 ok = (not r) if a.negated else r
             elif a.kind == "bidcmp":
                 h = st.high[1 - us] if a.a == "their_bid" else st.high[us]
-                r = h >= a.call
+                if a.op == ">=":
+                    r = h >= a.call
+                elif a.op == "<=":
+                    r = h <= a.call
+                elif a.op == ">":
+                    r = h > a.call
+                elif a.op == "<":
+                    r = h < a.call
+                else:                          # "="
+                    r = h == a.call
                 ok = (not r) if a.negated else r
             elif a.kind == "below":
                 r = info.kind == "bid" and info.call_id < a.call

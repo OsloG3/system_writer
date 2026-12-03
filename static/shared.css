@@ -608,6 +608,43 @@ button:active:not(:disabled) {
     max-width: 60rem;
 }
 
+/* Text-only sections: a root that holds prose instead of child nodes */
+.text-section-body {
+    max-width: 60rem;
+    line-height: 1.5;
+}
+.text-section-line {
+    min-height: 1.5em;
+}
+.text-section-list {
+    list-style: disc;
+    padding-left: 1.5rem;
+    margin: 0.25rem 0;
+}
+.text-section-list li {
+    margin: 0.1rem 0;
+}
+
+/* Editor textarea for a text-only section */
+.node-text-input {
+    width: 100%;
+    min-height: 6rem;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    padding: 8px 10px;
+    outline: none;
+    white-space: pre-wrap;
+    resize: none;
+    overflow: hidden;
+    font-size: 16px; /* no iOS Safari focus zoom */
+    line-height: 1.5;
+}
+.node-text-input:focus {
+    border-color: rgba(255, 255, 255, 0.3);
+    background: rgba(255, 255, 255, 0.06);
+}
+
 /* Drag and Drop Visual Feedback */
 .dragging {
     opacity: 0.5;

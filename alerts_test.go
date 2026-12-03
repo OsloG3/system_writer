@@ -15,11 +15,11 @@ const miniSystem = `
 kr_tolerance = 0.5
 
 1X-1Y-2Z; X<Z = reverse: 5+X 4+Z p>16 F @2.0
-2X = 6-7X weak two @! @0.1
+2X = weak two: 6-7X @! @0.1
 1N = p12-14 balanced
 ...-2Z; !we_bid, notopening = overcall: 5+Z
-...-X; their_bid>=4S = PENALTY -- partner pulls only with shortness
-...-X = TO -- partner passes only with a trump stack
+...-X; their_bid>=4S = partner pulls only with shortness: PENALTY
+...-X = partner passes only with a trump stack: TO
 `
 
 func writeMiniSystem(t *testing.T) string {
@@ -76,6 +76,8 @@ func TestParseSystemErrors(t *testing.T) {
 		"kr_tolerance\n",                  // no "=" on a config-shaped line
 		"1Q = nope\n",                     // bad denom
 		"1X; bogus_atom = text\n",         // bad clause atom
+		"1X = 5+X strong\n",              // free text where rules belong
+		"2C-2D-2N = rebid: p23+ balanced\n", // misspelled rule token
 		"# only comments\n",               // nothing parsed
 	} {
 		if _, err := parseSystem(bad); err == nil {
@@ -194,7 +196,7 @@ func TestSystemReadyReload(t *testing.T) {
 		t.Error("unchanged file should reuse the cached spec")
 	}
 	// rewrite with a different mtime -> reload
-	if err := os.WriteFile(path, []byte(miniSystem+"\n1H-2C = checkback\n"), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(miniSystem+"\n1H-2C = checkback:\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	future := time.Now().Add(2 * time.Second)

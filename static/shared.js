@@ -121,6 +121,9 @@ function colorSuits(text) {
         .replace(/♠/g, '<span style="color:green;">♠</span>');
 }
 
+// Sentinel section tab that renders every root node on a single page.
+const ALL_SECTIONS = "__all";
+
 // Tab bar picking which root node (section) of a system is on screen.
 // Used by the view and edit pages: one root per page, switched at the top.
 function rootTabsHtml(roots, selectedId) {
@@ -139,6 +142,47 @@ function rootTabsHtml(roots, selectedId) {
                 )
                 .join("")}
         </div>`;
+}
+
+// Section tab bar with the "Full" (all sections) option first. Shared by the
+// view and edit pages so the ordering and sentinel stay consistent.
+function sectionTabsHtml(roots, selectedId) {
+    return rootTabsHtml(
+        [{ id: ALL_SECTIONS, name: "Full" }].concat(roots || []),
+        selectedId,
+    );
+}
+
+// Render the body of a text-only section: plain lines, with consecutive
+// "- " / "• " lines grouped into a bullet list. Suit symbols are colorized
+// exactly like everywhere else. Returns safe HTML.
+function textBodyHtml(text) {
+    const lines = String(text === null || text === undefined ? "" : text).split(
+        "\n",
+    );
+    let html = "";
+    let inList = false;
+    for (const line of lines) {
+        const bullet = line.match(/^\s*[-•]\s+(.*)$/);
+        if (bullet) {
+            if (!inList) {
+                html += '<ul class="text-section-list">';
+                inList = true;
+            }
+            html += "<li>" + colorSuits(bullet[1]) + "</li>";
+        } else {
+            if (inList) {
+                html += "</ul>";
+                inList = false;
+            }
+            html +=
+                '<div class="text-section-line">' +
+                (line.trim() === "" ? "&nbsp;" : colorSuits(line)) +
+                "</div>";
+        }
+    }
+    if (inList) html += "</ul>";
+    return html;
 }
 
 // Small transient notification at the bottom of the screen
@@ -839,6 +883,10 @@ function renderLayout(options) {
         <button onclick="addNewRoot(); closeSidebar();" data-edit-required style="display:none;" class="mt-5 w-full py-2.5 bg-gradient-to-b from-gold-light to-gold text-on-gold rounded-xl font-label text-xs font-bold tracking-widest uppercase flex items-center justify-center gap-2 shadow-[0_3px_0_rgba(0,0,0,0.45)] hover:brightness-105 transition-all active:translate-y-0.5 active:shadow-none">
             <span class="material-symbols-outlined text-sm">add</span>
             New Root Node
+        </button>
+        <button onclick="addNewTextRoot(); closeSidebar();" data-edit-required style="display:none;" class="mt-2 w-full py-2.5 bg-white/10 border border-white/15 text-gold-light rounded-xl font-label text-xs font-bold tracking-widest uppercase flex items-center justify-center gap-2 hover:bg-white/15 transition-all active:translate-y-0.5">
+            <span class="material-symbols-outlined text-sm">article</span>
+            New Text Section
         </button>
     ` : '';
 

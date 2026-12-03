@@ -74,10 +74,11 @@
                 const wanted = new URLSearchParams(
                     window.location.search,
                 ).get("root");
+                // "Full" (all sections) is the default; a ?root= pick wins
+                // only when it matches a real section.
                 selectedRootId =
-                    (treeData.roots.find((r) => r.id === wanted) ||
-                        treeData.roots[0] ||
-                        {}).id || null;
+                    (treeData.roots.find((r) => r.id === wanted) || {}).id ||
+                    ALL_SECTIONS;
                 dirty = false;
                 treeLoaded = true;
                 updatePermsUI();
@@ -109,8 +110,32 @@
                 renderTree();
             }
 
+            // A text-only section: prose instead of a node tree. It stays at
+            // the root level and never holds child nodes.
+            function addNewTextRoot() {
+                const newRoot = {
+                    id: "root-" + Math.random().toString(36).substr(2, 9),
+                    type: "text",
+                    name: "New Text Section",
+                    text: "",
+                    children: [],
+                };
+                treeData.roots.push(newRoot);
+                selectedRootId = newRoot.id;
+                markDirty();
+                renderTree();
+                setTimeout(() => {
+                    const input = document.querySelector(
+                        `textarea[data-node-id="${newRoot.id}"]`,
+                    );
+                    if (input) input.focus();
+                }, 50);
+            }
+
             function renderNode(node, container, isTopLevel = false) {
-                const hasChildren = node.children && node.children.length > 0;
+                const isText = node.type === "text";
+                const hasChildren =
+                    !isText && node.children && node.children.length > 0;
                 const isRoot = isTopLevel;
 
                 const nodeWrapper = document.createElement("div");
@@ -144,25 +169,36 @@
                 });
 
                 nodeWrapper.addEventListener("dragover", (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
+                    const dragged = draggedNodeId
+                        ? findNodeAndParentGlobal(draggedNodeId)
+                        : null;
+                    const sourceIsText =
+                        dragged && dragged.node.type === "text";
+                    // Text sections stay at the root level and never hold
+                    // child nodes, so they only reorder among other roots.
+                    const allowChild = !sourceIsText && !isText;
+                    const allowReorder = sourceIsText ? isRoot : true;
                     nodeWrapper.classList.remove(
                         "drag-above",
                         "drag-below",
                         "drag-as-child",
                     );
+                    if (!allowChild && !allowReorder) return; // not a valid target
+                    e.preventDefault();
+                    e.stopPropagation();
                     const rect = nodeWrapper.getBoundingClientRect();
                     const relativeY = e.clientY - rect.top;
                     const height = rect.height;
-                    if (relativeY < height * 0.25) {
-                        dropPosition = "above";
-                        nodeWrapper.classList.add("drag-above");
-                    } else if (relativeY > height * 0.75) {
-                        dropPosition = "below";
-                        nodeWrapper.classList.add("drag-below");
-                    } else {
+                    const edge = allowChild ? 0.25 : 0.5;
+                    if (allowChild && relativeY >= height * 0.25 && relativeY <= height * 0.75) {
                         dropPosition = "child";
                         nodeWrapper.classList.add("drag-as-child");
+                    } else if (relativeY < height * edge) {
+                        dropPosition = "above";
+                        nodeWrapper.classList.add("drag-above");
+                    } else {
+                        dropPosition = "below";
+                        nodeWrapper.classList.add("drag-below");
                     }
                 });
                 nodeWrapper.addEventListener("dragleave", (e) => {
@@ -220,7 +256,7 @@
                     const spacer = document.createElement("span");
                     spacer.className =
                         "node-toggle material-symbols-outlined text-outline-variant text-base select-none";
-                    spacer.innerHTML = "chevron_right";
+                    spacer.innerHTML = isText ? "article" : "chevron_right";
                     flexRow.appendChild(spacer);
                 }
 
@@ -253,36 +289,39 @@
                     }, 100);
                 };
 
-                // Description input
-                const descInput = document.createElement("textarea");
-                descInput.value = node.description;
-                descInput.className =
-                    "node-desc-input text-on-surface-variant text-sm";
-                descInput.dataset.nodeId = node.id;
-                descInput.oninput = (e) => {
-                    const el = e.target;
-                    const start = el.selectionStart;
-                    const transformed = replaceSymbols(el.value);
-                    if (transformed !== el.value) {
-                        el.value = transformed;
-                        el.setSelectionRange(start, start);
-                    }
-                    autoGrow(el);
-                    node.description = el.value;
-                    markDirty();
-                };
-                descInput.onfocus = () =>
-                    nodeWrapper.classList.add("node-focused");
-                descInput.onblur = () => {
-                    setTimeout(() => {
-                        if (!nodeWrapper.querySelector(":focus")) {
-                            nodeWrapper.classList.remove("node-focused");
-                        }
-                    }, 100);
-                };
-
                 flexRow.appendChild(nameInput);
-                flexRow.appendChild(descInput);
+
+                // Description input (tree nodes only; text sections use a
+                // full-width body textarea below instead)
+                if (!isText) {
+                    const descInput = document.createElement("textarea");
+                    descInput.value = node.description;
+                    descInput.className =
+                        "node-desc-input text-on-surface-variant text-sm";
+                    descInput.dataset.nodeId = node.id;
+                    descInput.oninput = (e) => {
+                        const el = e.target;
+                        const start = el.selectionStart;
+                        const transformed = replaceSymbols(el.value);
+                        if (transformed !== el.value) {
+                            el.value = transformed;
+                            el.setSelectionRange(start, start);
+                        }
+                        autoGrow(el);
+                        node.description = el.value;
+                        markDirty();
+                    };
+                    descInput.onfocus = () =>
+                        nodeWrapper.classList.add("node-focused");
+                    descInput.onblur = () => {
+                        setTimeout(() => {
+                            if (!nodeWrapper.querySelector(":focus")) {
+                                nodeWrapper.classList.remove("node-focused");
+                            }
+                        }, 100);
+                    };
+                    flexRow.appendChild(descInput);
+                }
 
                 // Action buttons container (hidden by default, shown on focus)
                 const actionButtons = document.createElement("div");
@@ -346,7 +385,7 @@
 
                 actionButtons.appendChild(upBtn);
                 actionButtons.appendChild(downBtn);
-                actionButtons.appendChild(addBtn);
+                if (!isText) actionButtons.appendChild(addBtn);
                 actionButtons.appendChild(deleteBtn);
 
                 // Notes toggle: long-form text kept out of the row itself
@@ -372,10 +411,18 @@
                         notesInput.focus();
                     }
                 };
-                actionButtons.appendChild(notesBtn);
+                if (!isText) actionButtons.appendChild(notesBtn);
                 flexRow.appendChild(actionButtons);
 
                 nodeWrapper.appendChild(flexRow);
+
+                // Text-only section: a bullet-list toolbar and a full-width
+                // body textarea instead of description / notes / children.
+                if (isText) {
+                    renderTextBody(node, nodeWrapper);
+                    container.appendChild(nodeWrapper);
+                    return;
+                }
 
                 // Notes panel (writer + viewer only; practice ignores notes)
                 const notesPanel = document.createElement("div");
@@ -430,6 +477,129 @@
                     );
                 }
                 container.appendChild(nodeWrapper);
+            }
+
+            // Body editor for a text-only section: a bullet-list toggle plus
+            // a textarea with the same suit shortcuts as the rest of the
+            // writer. Lines starting with "- " render as a bullet list.
+            function renderTextBody(node, nodeWrapper) {
+                const toolbar = document.createElement("div");
+                toolbar.className =
+                    "flex items-center gap-2 mt-2 ml-6 md:ml-8";
+                const bulletBtn = document.createElement("button");
+                bulletBtn.className =
+                    "flex items-center gap-1 px-2 py-0.5 bg-surface-container text-on-surface rounded text-xs font-label hover:bg-surface-container-high transition-colors";
+                bulletBtn.innerHTML =
+                    '<span class="material-symbols-outlined text-sm align-middle">format_list_bulleted</span>Bullet list';
+                bulletBtn.title =
+                    "Toggle a bullet list on the selected lines (or type - at the start of a line)";
+
+                const textInput = document.createElement("textarea");
+                textInput.className = "node-text-input text-on-surface text-sm";
+                textInput.value = node.text || "";
+                textInput.placeholder =
+                    "Section text… !c !d !h !s become ♣ ♦ ♥ ♠. Start a line with - for a bullet.";
+                textInput.dataset.nodeId = node.id;
+                const commit = () => {
+                    node.text = textInput.value;
+                    markDirty();
+                };
+                textInput.oninput = (e) => {
+                    const el = e.target;
+                    const start = el.selectionStart;
+                    const transformed = replaceSymbols(el.value);
+                    if (transformed !== el.value) {
+                        el.value = transformed;
+                        el.setSelectionRange(start, start);
+                    }
+                    autoGrow(el);
+                    commit();
+                };
+                textInput.onfocus = () =>
+                    nodeWrapper.classList.add("node-focused");
+                textInput.onblur = () => {
+                    setTimeout(() => {
+                        if (!nodeWrapper.querySelector(":focus")) {
+                            nodeWrapper.classList.remove("node-focused");
+                        }
+                    }, 100);
+                };
+                textInput.onkeydown = (e) =>
+                    handleTextKeydown(e, textInput, commit);
+                bulletBtn.onclick = () => {
+                    toggleBulletList(textInput);
+                    autoGrow(textInput);
+                    commit();
+                    textInput.focus();
+                };
+
+                toolbar.appendChild(bulletBtn);
+                nodeWrapper.appendChild(toolbar);
+                const wrap = document.createElement("div");
+                wrap.className = "ml-6 md:ml-8 mt-1.5";
+                wrap.appendChild(textInput);
+                nodeWrapper.appendChild(wrap);
+            }
+
+            // Enter continues a bullet list; Enter on an empty bullet ends it.
+            function handleTextKeydown(e, el, commit) {
+                if (
+                    e.key !== "Enter" ||
+                    e.shiftKey ||
+                    e.ctrlKey ||
+                    e.metaKey ||
+                    e.altKey
+                )
+                    return;
+                const value = el.value;
+                const pos = el.selectionStart;
+                if (pos !== el.selectionEnd) return;
+                const lineStart = value.lastIndexOf("\n", pos - 1) + 1;
+                const line = value.slice(lineStart, pos);
+                const m = line.match(/^(\s*[-•]\s?)(.*)$/);
+                if (!m) return;
+                e.preventDefault();
+                if (m[2].trim() === "") {
+                    el.value = value.slice(0, lineStart) + value.slice(pos);
+                    el.setSelectionRange(lineStart, lineStart);
+                } else {
+                    const insert = "\n" + m[1];
+                    el.value =
+                        value.slice(0, pos) + insert + value.slice(pos);
+                    const caret = pos + insert.length;
+                    el.setSelectionRange(caret, caret);
+                }
+                autoGrow(el);
+                commit();
+            }
+
+            // Add/remove "- " prefixes on the lines covered by the selection.
+            function toggleBulletList(el) {
+                const value = el.value;
+                const start = el.selectionStart;
+                const end = el.selectionEnd;
+                const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+                let lineEnd = value.indexOf("\n", end);
+                if (lineEnd === -1) lineEnd = value.length;
+                const lines = value.slice(lineStart, lineEnd).split("\n");
+                const bulletRe = /^(\s*)[-•]\s+/;
+                const nonEmpty = lines.filter((l) => l.trim() !== "");
+                const anyBullet = lines.some((l) => bulletRe.test(l));
+                const allBullet =
+                    nonEmpty.length > 0 &&
+                    nonEmpty.every((l) => bulletRe.test(l));
+                const newLines =
+                    anyBullet && allBullet
+                        ? lines.map((l) => l.replace(bulletRe, "$1"))
+                        : lines.map((l) =>
+                              l.trim() === "" || bulletRe.test(l)
+                                  ? l
+                                  : "- " + l,
+                          );
+                const newBlock = newLines.join("\n");
+                el.value =
+                    value.slice(0, lineStart) + newBlock + value.slice(lineEnd);
+                el.setSelectionRange(lineStart, lineStart + newBlock.length);
             }
 
             function moveNodeUp(nodeId) {
@@ -527,20 +697,33 @@
             function renderTree() {
                 const container = document.getElementById("main-content");
                 container.innerHTML = "";
-                container.insertAdjacentHTML(
-                    "beforeend",
-                    rootTabsHtml(treeData.roots, selectedRootId),
-                );
-                container.querySelectorAll("[data-root-tab]").forEach((btn) => {
-                    btn.onclick = () => selectRoot(btn.dataset.rootTab);
-                });
+                if (treeData.roots && treeData.roots.length > 0) {
+                    container.insertAdjacentHTML(
+                        "beforeend",
+                        sectionTabsHtml(treeData.roots, selectedRootId),
+                    );
+                    container
+                        .querySelectorAll("[data-root-tab]")
+                        .forEach((btn) => {
+                            btn.onclick = () => selectRoot(btn.dataset.rootTab);
+                        });
+                }
                 container.appendChild(buildSystemNameField());
                 if (treeData.roots && treeData.roots.length > 0) {
-                    const root =
-                        treeData.roots.find((r) => r.id === selectedRootId) ||
-                        treeData.roots[0];
-                    selectedRootId = root.id;
-                    renderNode(root, container, true);
+                    if (selectedRootId === ALL_SECTIONS) {
+                        // Full view: every section on one page, roots
+                        // reorderable via drag & drop or the up/down buttons.
+                        treeData.roots.forEach((r) =>
+                            renderNode(r, container, true),
+                        );
+                    } else {
+                        const root =
+                            treeData.roots.find(
+                                (r) => r.id === selectedRootId,
+                            ) || treeData.roots[0];
+                        selectedRootId = root.id;
+                        renderNode(root, container, true);
+                    }
                 } else {
                     const empty = document.createElement("div");
                     empty.className = "text-center py-16";
@@ -560,6 +743,9 @@
                         .forEach((el) => {
                             if (el.offsetParent !== null) autoGrow(el);
                         });
+                    document
+                        .querySelectorAll(".node-text-input")
+                        .forEach(autoGrow);
                     document
                         .querySelectorAll(".node-name-input")
                         .forEach(autoWidth);
@@ -603,6 +789,13 @@
                 if (!source || !target || source.node.id === target.node.id)
                     return;
                 if (containsNode(source.node, targetId)) return;
+                // Text sections stay at the root level and never take children.
+                if (
+                    source.node.type === "text" &&
+                    (position === "child" || target.parent)
+                )
+                    return;
+                if (target.node.type === "text" && position === "child") return;
 
                 if (source.parent) {
                     source.parent.children = source.parent.children.filter(
@@ -645,9 +838,11 @@
                 }
                 if (
                     selectedRootId &&
+                    selectedRootId !== ALL_SECTIONS &&
                     !treeData.roots.some((r) => r.id === selectedRootId)
                 ) {
-                    selectedRootId = (treeData.roots[0] || {}).id || null;
+                    selectedRootId =
+                        (treeData.roots[0] || {}).id || ALL_SECTIONS;
                 }
                 markDirty();
                 renderTree();

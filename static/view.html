@@ -39,8 +39,6 @@
             let treeData = { roots: [] };
             let toggles = [];
             let selectedRootId = null;
-            // Sentinel tab that renders every section in one page
-            const ALL_SECTIONS = "__all";
 
             async function loadTree() {
                 const res = await fetch("/api/tree/" + id);
@@ -67,12 +65,11 @@
                 const wanted = new URLSearchParams(
                     window.location.search,
                 ).get("root");
+                // "Full" (all sections) is the default; a ?root= pick wins
+                // only when it matches a real section.
                 selectedRootId =
-                    wanted === ALL_SECTIONS
-                        ? ALL_SECTIONS
-                        : (treeData.roots.find((r) => r.id === wanted) ||
-                              treeData.roots[0] ||
-                              {}).id || null;
+                    (treeData.roots.find((r) => r.id === wanted) || {}).id ||
+                    ALL_SECTIONS;
                 applyTreePerms(treeData);
                 renderTree();
             }
@@ -102,12 +99,7 @@
 
                 container.insertAdjacentHTML(
                     "beforeend",
-                    rootTabsHtml(
-                        treeData.roots.concat([
-                            { id: ALL_SECTIONS, name: "Full" },
-                        ]),
-                        selectedRootId,
-                    ),
+                    sectionTabsHtml(treeData.roots, selectedRootId),
                 );
                 container
                     .querySelectorAll("[data-root-tab]")
@@ -164,6 +156,36 @@
             }
 
             function renderNode(node, container, depth) {
+                // Text-only section: a title and prose, no child nodes and
+                // nothing to practice.
+                if (node.type === "text") {
+                    const wrap = document.createElement("div");
+                    wrap.className =
+                        depth === 0
+                            ? "relative group mt-6 pt-4 border-t border-outline-variant/10 first:mt-0 first:border-t-0 first:pt-0"
+                            : "relative";
+                    const row = document.createElement("div");
+                    row.className = "flex items-center gap-2 flex-wrap";
+                    const icon = document.createElement("span");
+                    icon.className =
+                        "material-symbols-outlined text-outline-variant text-lg select-none";
+                    icon.textContent = "article";
+                    const nameEl = document.createElement("h3");
+                    nameEl.className =
+                        "font-headline font-bold text-on-surface text-lg";
+                    nameEl.innerHTML = colorSuits(node.name);
+                    row.appendChild(icon);
+                    row.appendChild(nameEl);
+                    wrap.appendChild(row);
+                    const body = document.createElement("div");
+                    body.className =
+                        "text-section-body text-sm text-on-surface mt-2 ml-6 md:ml-8";
+                    body.innerHTML = textBodyHtml(node.text);
+                    wrap.appendChild(body);
+                    container.appendChild(wrap);
+                    return;
+                }
+
                 const hasChildren = node.children && node.children.length > 0;
                 const isRoot = depth === 0;
 

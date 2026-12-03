@@ -37,7 +37,7 @@
 model:
   dropout: 0.0
 rl:
-  iters: 300
+  iters: 800
   deals_per_iter: 512
   lr: 1.0e-4
   warmup_iters: 64
@@ -56,10 +56,10 @@ rl:
   kl_beta: 0.1
   kl_beta_end: 0.0
   league_prob: 0.5
-  snapshot_every: 20
-  max_snapshots: 24
-  eval_every: 16
-  eval_deals: 128
+  snapshot_every: 30
+  max_snapshots: 16
+  eval_every: 32
+  eval_deals: 512
   cache_path: cache/dd.sqlite
   # --- convention enforcement (penalty-only) ----------------------------------
   conv_weight: 1.0          # multiplier on the file's per-call violation
