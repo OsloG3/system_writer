@@ -118,6 +118,10 @@ function buildSystemPdf(doc, tree) {
     const GRAY = [85, 83, 79];
     const LGRAY = [120, 118, 114];
 
+    const INDENT = 20; // per-level indentation
+    const NAME_GAP = 14; // gap between the name column and the description tab stop
+    const NODE_LINE_H = 14;
+
     const cur = { y: marginTop };
     function newPageIfNeeded(h) {
         if (cur.y + h > bottomLimit) {
@@ -192,7 +196,46 @@ function buildSystemPdf(doc, tree) {
         }
     }
 
-    function renderNode(node, depth) {
+    // Draw a node name as a single suit-colored bold line at x; returns its
+    // width so a description can be placed inline right after it.
+    function drawName(text, x, size) {
+        size = size || 11;
+        let rx = x;
+        for (const run of pdfSuitRuns(text)) {
+            doc.setFont(PDF_FONT, "bold");
+            doc.setFontSize(size);
+            const c = run.suit ? pdfSuitColor(run.text) : INK;
+            doc.setTextColor(c[0], c[1], c[2]);
+            doc.text(run.text, rx, cur.y);
+            rx += doc.getTextWidth(run.text);
+        }
+        return rx - x;
+    }
+
+    // Render a sibling group with a shared description tab stop: every name
+    // sits at the level indent and every description starts at the same
+    // column (just past the longest name in the group), so descriptions line
+    // up across the subtree at that level.
+    function renderChildren(children, depth) {
+        if (!children || !children.length) return;
+        const indentX = marginX + Math.min(depth, 8) * INDENT;
+        doc.setFont(PDF_FONT, "bold");
+        doc.setFontSize(11);
+        let maxNameW = 0;
+        for (const c of children) {
+            const w = doc.getTextWidth(c.name || "");
+            if (w > maxNameW) maxNameW = w;
+        }
+        // Don't let a long name push the description column off the page.
+        maxNameW = Math.min(maxNameW, contentWidth * 0.5);
+        let descX = indentX + maxNameW + NAME_GAP;
+        const minDescW = contentWidth * 0.4;
+        if (descX > marginX + contentWidth - minDescW)
+            descX = marginX + contentWidth - minDescW;
+        for (const c of children) renderNode(c, depth, descX);
+    }
+
+    function renderNode(node, depth, descX) {
         if (node.type === "text") {
             newPageIfNeeded(40);
             drawRich(
@@ -222,41 +265,59 @@ function buildSystemPdf(doc, tree) {
 
         if (depth === 0) {
             newPageIfNeeded(40);
-            drawRich(
-                [{ text: node.name || "Untitled", style: "bold", size: 14, color: INK }],
-                marginX,
-                contentWidth,
-                18,
-            );
+            // Section heading with its description inline on the same line.
+            const nameW = drawName(node.name || "Untitled", marginX, 14);
+            if (desc) {
+                let descX = marginX + nameW + NAME_GAP;
+                const minDescW = contentWidth * 0.4;
+                if (descX > marginX + contentWidth - minDescW)
+                    descX = marginX + contentWidth - minDescW;
+                drawRich(
+                    [{ text: desc, size: 10.5, color: GRAY }],
+                    descX,
+                    marginX + contentWidth - descX,
+                    16,
+                );
+            } else {
+                cur.y += 18;
+            }
             doc.setDrawColor(214, 212, 208);
             doc.setLineWidth(0.5);
-            doc.line(marginX, cur.y - 4, marginX + contentWidth, cur.y - 4);
-            cur.y += 6;
-            if (desc)
-                drawRich([{ text: desc, size: 10.5, color: GRAY }], marginX, contentWidth, 14);
+            doc.line(marginX, cur.y - 6, marginX + contentWidth, cur.y - 6);
+            cur.y += 4;
             if (node.notes && node.notes.trim())
                 drawTextBlock(node.notes, marginX + 10, contentWidth - 10, {
                     size: 9.5,
                     color: LGRAY,
                     lineH: 12,
                 });
-            children.forEach((c) => renderNode(c, 1));
+            renderChildren(children, 1);
         } else {
-            const indent = Math.min(depth, 8) * 14;
-            const x = marginX + indent;
-            const maxW = contentWidth - indent;
+            const indent = Math.min(depth, 8) * INDENT;
+            const indentX = marginX + indent;
             if (name || desc) {
-                const segs = [{ text: node.name || "", style: "bold", size: 11, color: INK }];
-                if (desc) segs.push({ text: "– " + desc, size: 10.5, color: GRAY });
-                drawRich(segs, x, maxW, 14);
+                newPageIfNeeded(NODE_LINE_H);
+                if (name) drawName(node.name, indentX);
+                if (desc) {
+                    // Description starts at the shared tab stop, on the same
+                    // first line as the name, and wraps within its column.
+                    drawRich(
+                        [{ text: desc, size: 10.5, color: GRAY }],
+                        descX,
+                        marginX + contentWidth - descX,
+                        NODE_LINE_H,
+                    );
+                } else {
+                    cur.y += NODE_LINE_H;
+                }
             }
             if (node.notes && node.notes.trim())
-                drawTextBlock(node.notes, x + 10, maxW - 10, {
+                drawTextBlock(node.notes, indentX + 10, contentWidth - indent - 10, {
                     size: 9.5,
                     color: LGRAY,
                     lineH: 12,
                 });
-            children.forEach((c) => renderNode(c, depth + 1));
+            renderChildren(children, depth + 1);
         }
     }
 
