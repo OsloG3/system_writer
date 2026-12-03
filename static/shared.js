@@ -807,6 +807,12 @@ function renderLayout(options) {
             <span class="hidden sm:inline">Share</span>
         </button>
     `;
+    const pdfBtn = `
+        <button onclick="downloadSystemPdf()" title="Download the whole system as a PDF" class="${btnGhost}">
+            <span class="material-symbols-outlined text-sm">picture_as_pdf</span>
+            <span class="hidden sm:inline">PDF</span>
+        </button>
+    `;
 
     let headerActions = '';
     if (mode === 'edit') {
@@ -815,6 +821,7 @@ function renderLayout(options) {
                 <span class="material-symbols-outlined text-sm">save</span>
                 <span class="hidden sm:inline">Save</span>
             </button>
+            ${pdfBtn}
             ${shareBtn}
             <a id="viewLink" href="#" class="${btnGhost}">
                 <span class="material-symbols-outlined text-sm">visibility</span>
@@ -836,6 +843,7 @@ function renderLayout(options) {
                 <span class="material-symbols-outlined text-sm">content_copy</span>
                 <span class="hidden sm:inline">Copy</span>
             </button>
+            ${pdfBtn}
             <a id="editLink" href="#" data-edit-required style="display:none;" class="${btnGhost}">
                 <span class="material-symbols-outlined text-sm">edit</span>
                 <span class="hidden sm:inline">Edit</span>
